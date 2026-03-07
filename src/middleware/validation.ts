@@ -1,5 +1,6 @@
 import type { Request, Response, NextFunction } from 'express';
 import net from 'net';
+import { config } from '../config';
 
 /** Valid HTTP methods for webhook routes */
 const ALLOWED_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']);
@@ -208,6 +209,29 @@ function validateTargetUrl(targetUrl: string): string[] {
     return errors;
   }
 
+  const hostname = parsed.hostname;
+  const bareHostname = hostname.replace(/^\[|\]$/g, '').toLowerCase();
+
+  // Check if hostname is in the allowed internal targets list.
+  // These bypass HTTPS and private domain checks for Railway internal networking.
+  const isAllowedInternal = config.allowedInternalTargets.includes(bareHostname);
+
+  if (isAllowedInternal) {
+    // For allowed internal targets, only enforce: valid URL, no credentials, no fragments.
+    // HTTP is permitted (Railway internal network does not support TLS).
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      errors.push('targetUrl must use HTTP or HTTPS protocol');
+    }
+    if (parsed.username || parsed.password) {
+      errors.push('targetUrl must not contain credentials');
+    }
+    if (parsed.hash) {
+      errors.push('targetUrl must not contain a fragment');
+    }
+    return errors;
+  }
+
+  // Standard SSRF validation for external targets
   if (parsed.protocol !== 'https:') {
     errors.push('targetUrl must use HTTPS protocol');
   }
@@ -220,19 +244,15 @@ function validateTargetUrl(targetUrl: string): string[] {
     errors.push('targetUrl must not contain a fragment');
   }
 
-  const hostname = parsed.hostname;
-  // URL.hostname keeps brackets for IPv6 (e.g., "[::1]"). Strip for IP checks.
-  const bareHostname = hostname.replace(/^\[|\]$/g, '');
-
   // Check blocked exact hostnames
-  if (BLOCKED_HOSTNAMES.has(bareHostname.toLowerCase())) {
+  if (BLOCKED_HOSTNAMES.has(bareHostname)) {
     errors.push('targetUrl hostname is not allowed (private/internal addresses are blocked)');
     return errors;
   }
 
   // Check blocked hostname suffixes
   for (const suffix of BLOCKED_HOSTNAME_SUFFIXES) {
-    if (bareHostname.toLowerCase().endsWith(suffix)) {
+    if (bareHostname.endsWith(suffix)) {
       errors.push('targetUrl hostname is not allowed (private/internal addresses are blocked)');
       return errors;
     }
