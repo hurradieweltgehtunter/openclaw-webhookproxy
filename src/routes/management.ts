@@ -4,7 +4,10 @@ import { apiKeyAuth } from '../middleware/auth';
 import { apiRateLimiter } from '../middleware/rateLimiter';
 import { validateCreateRoute, validateUpdateRoute } from '../middleware/validation';
 import { RouteNotFoundError, RouteConflictError } from '../errors';
+import { createLogger } from '../services/logger';
 import type { WebhookRoute } from '../types';
+
+const logger = createLogger('Management');
 
 /**
  * Redacts the hmacSecret from a route for API responses.
@@ -40,8 +43,9 @@ function validateRouteId(req: Request, res: Response): string | null {
  * GET /api/routes
  * List all configured webhook routes.
  */
-router.get('/routes', (_req: Request, res: Response): void => {
+router.get('/routes', (req: Request, res: Response): void => {
   const routes = routeStore.getAll().map(redactRouteSecret);
+  logger.info('Listed routes', { method: req.method, path: req.path, action: 'list', status: 200, count: routes.length });
   res.json({ count: routes.length, routes });
 });
 
@@ -55,9 +59,11 @@ router.get('/routes/:id', (req: Request, res: Response): void => {
 
   const route = routeStore.getById(id);
   if (!route) {
+    logger.info('Route not found', { method: req.method, path: req.path, action: 'get', status: 404, routeId: id });
     res.status(404).json({ error: 'Route not found' });
     return;
   }
+  logger.info('Retrieved route', { method: req.method, path: req.path, action: 'get', status: 200, routeId: id });
   res.json(redactRouteSecret(route));
 });
 
@@ -68,12 +74,14 @@ router.get('/routes/:id', (req: Request, res: Response): void => {
 router.post('/routes', validateCreateRoute, async (req: Request, res: Response): Promise<void> => {
   try {
     const route = await routeStore.create(req.body);
+    logger.info('Created route', { method: req.method, path: req.path, action: 'create', status: 201, routeId: route.id, routeName: route.name });
     res.status(201).json(redactRouteSecret(route));
   } catch (err: unknown) {
     if (err instanceof RouteConflictError) {
+      logger.warn('Route creation conflict', { method: req.method, path: req.path, action: 'create', status: 409 });
       res.status(409).json({ error: 'A route with this path already exists' });
     } else {
-      console.error('[Management] Failed to create route:', err instanceof Error ? err.message : 'Unknown error');
+      logger.error('Failed to create route', { method: req.method, path: req.path, action: 'create', status: 500, error: err instanceof Error ? err.message : 'Unknown error' });
       res.status(500).json({ error: 'Failed to create route' });
     }
   }
@@ -89,14 +97,17 @@ router.put('/routes/:id', validateUpdateRoute, async (req: Request, res: Respons
 
   try {
     const route = await routeStore.update(id, req.body);
+    logger.info('Updated route', { method: req.method, path: req.path, action: 'update', status: 200, routeId: id, routeName: route.name });
     res.json(redactRouteSecret(route));
   } catch (err: unknown) {
     if (err instanceof RouteNotFoundError) {
+      logger.info('Route not found for update', { method: req.method, path: req.path, action: 'update', status: 404, routeId: id });
       res.status(404).json({ error: 'Route not found' });
     } else if (err instanceof RouteConflictError) {
+      logger.warn('Route update conflict', { method: req.method, path: req.path, action: 'update', status: 409, routeId: id });
       res.status(409).json({ error: 'A route with this path already exists' });
     } else {
-      console.error('[Management] Failed to update route:', err instanceof Error ? err.message : 'Unknown error');
+      logger.error('Failed to update route', { method: req.method, path: req.path, action: 'update', status: 500, routeId: id, error: err instanceof Error ? err.message : 'Unknown error' });
       res.status(500).json({ error: 'Failed to update route' });
     }
   }
@@ -112,12 +123,14 @@ router.delete('/routes/:id', async (req: Request, res: Response): Promise<void> 
 
   try {
     await routeStore.delete(id);
+    logger.info('Deleted route', { method: req.method, path: req.path, action: 'delete', status: 204, routeId: id });
     res.status(204).send();
   } catch (err: unknown) {
     if (err instanceof RouteNotFoundError) {
+      logger.info('Route not found for delete', { method: req.method, path: req.path, action: 'delete', status: 404, routeId: id });
       res.status(404).json({ error: 'Route not found' });
     } else {
-      console.error('[Management] Failed to delete route:', err instanceof Error ? err.message : 'Unknown error');
+      logger.error('Failed to delete route', { method: req.method, path: req.path, action: 'delete', status: 500, routeId: id, error: err instanceof Error ? err.message : 'Unknown error' });
       res.status(500).json({ error: 'Failed to delete route' });
     }
   }

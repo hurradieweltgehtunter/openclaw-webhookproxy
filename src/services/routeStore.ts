@@ -3,8 +3,11 @@ import fsSync from 'fs';
 import path from 'path';
 import { v4 as uuidv4 } from 'uuid';
 import { config } from '../config';
+import { createLogger } from './logger';
 import { RouteNotFoundError, RouteConflictError } from '../errors';
 import type { WebhookRoute, CreateRoutePayload, UpdateRoutePayload, RoutesFile } from '../types';
+
+const logger = createLogger('RouteStore');
 
 const ROUTES_FILE_VERSION = 1;
 
@@ -49,7 +52,7 @@ class RouteStore {
       await this.saveToDisk();
     }
 
-    console.log(`[RouteStore] Loaded ${this.routes.size} route(s) from ${this.filePath}`);
+    logger.info('Routes loaded from disk', { count: this.routes.size, filePath: this.filePath });
   }
 
   /**
@@ -118,7 +121,7 @@ class RouteStore {
       throw err;
     }
 
-    console.log(`[RouteStore] Created route "${route.name}" (${route.id})`);
+    logger.info('Created route', { routeId: route.id, routeName: route.name });
     return route;
   }
 
@@ -157,7 +160,7 @@ class RouteStore {
     // hmacSecret: explicit null clears the secret, undefined leaves unchanged
     if (payload.hmacSecret !== undefined) {
       const action = payload.hmacSecret ? 'set' : 'cleared';
-      console.log(`[RouteStore] HMAC secret ${action} for route "${route.name}" (${route.id})`);
+      logger.info('HMAC secret updated', { routeId: route.id, routeName: route.name, action });
       route.hmacSecret = payload.hmacSecret;
     }
     if (payload.hmacHeader !== undefined) route.hmacHeader = payload.hmacHeader.toLowerCase();
@@ -181,7 +184,7 @@ class RouteStore {
       throw err;
     }
 
-    console.log(`[RouteStore] Updated route "${route.name}" (${route.id})`);
+    logger.info('Updated route', { routeId: route.id, routeName: route.name });
     return route;
   }
 
@@ -209,7 +212,7 @@ class RouteStore {
       throw err;
     }
 
-    console.log(`[RouteStore] Deleted route "${route.name}" (${route.id})`);
+    logger.info('Deleted route', { routeId: route.id, routeName: route.name });
   }
 
   /**
@@ -236,7 +239,7 @@ class RouteStore {
       const data: RoutesFile = JSON.parse(raw);
 
       if (data.version !== ROUTES_FILE_VERSION) {
-        console.warn(`[RouteStore] Routes file version mismatch (expected ${ROUTES_FILE_VERSION}, got ${data.version}). Attempting to load anyway.`);
+        logger.warn('Routes file version mismatch', { expected: ROUTES_FILE_VERSION, got: data.version });
       }
 
       this.routes.clear();
@@ -249,10 +252,10 @@ class RouteStore {
             const url = new URL(legacy.targetUrl as string);
             // Strip /hooks/ prefix if present (OpenClaw convention)
             route.targetPath = url.pathname.replace(/^\/hooks\//, '').replace(/^\//, '');
-            console.log(`[RouteStore] Migrated route "${route.name}": targetUrl → targetPath "${route.targetPath}"`);
+            logger.info('Migrated route targetUrl to targetPath', { routeName: route.name, targetPath: route.targetPath });
           } catch {
             route.targetPath = '';
-            console.warn(`[RouteStore] Route "${route.name}" (${route.id}): failed to migrate targetUrl, set targetPath to empty`);
+            logger.warn('Failed to migrate targetUrl, set targetPath to empty', { routeId: route.id, routeName: route.name });
           }
           delete legacy.targetUrl;
         }
@@ -265,19 +268,19 @@ class RouteStore {
         // Validate and coerce HMAC enum fields — reject invalid values from corrupted/tampered files
         if (!route.hmacAlgorithm || !VALID_HMAC_ALGORITHMS.has(route.hmacAlgorithm)) {
           if (route.hmacAlgorithm) {
-            console.warn(`[RouteStore] Route "${route.name}" (${route.id}): invalid hmacAlgorithm "${route.hmacAlgorithm}", resetting to "sha256"`);
+            logger.warn('Invalid hmacAlgorithm, resetting to sha256', { routeId: route.id, routeName: route.name, invalid: route.hmacAlgorithm });
           }
           route.hmacAlgorithm = 'sha256';
         }
         if (!route.hmacEncoding || !VALID_HMAC_ENCODINGS.has(route.hmacEncoding)) {
           if (route.hmacEncoding) {
-            console.warn(`[RouteStore] Route "${route.name}" (${route.id}): invalid hmacEncoding "${route.hmacEncoding}", resetting to "hex"`);
+            logger.warn('Invalid hmacEncoding, resetting to hex', { routeId: route.id, routeName: route.name, invalid: route.hmacEncoding });
           }
           route.hmacEncoding = 'hex';
         }
         if (!route.hmacPayloadMode || !VALID_HMAC_PAYLOAD_MODES.has(route.hmacPayloadMode)) {
           if (route.hmacPayloadMode) {
-            console.warn(`[RouteStore] Route "${route.name}" (${route.id}): invalid hmacPayloadMode "${route.hmacPayloadMode}", resetting to "raw"`);
+            logger.warn('Invalid hmacPayloadMode, resetting to raw', { routeId: route.id, routeName: route.name, invalid: route.hmacPayloadMode });
           }
           route.hmacPayloadMode = 'raw';
         }
@@ -286,13 +289,13 @@ class RouteStore {
         this.pathIndex.set(route.path, route);
       }
     } catch (err) {
-      console.error('[RouteStore] Failed to load routes file:', err instanceof Error ? err.message : 'Unknown error');
+      logger.error('Failed to load routes file', { error: err instanceof Error ? err.message : 'Unknown error' });
       // Backup corrupted file before overwriting (keep max 5 backups)
       try {
         await this.cleanupOldBackups();
         const backupPath = `${this.filePath}.corrupt.${Date.now()}`;
         await fs.copyFile(this.filePath, backupPath);
-        console.warn(`[RouteStore] Backed up corrupted file to ${backupPath}`);
+        logger.warn('Backed up corrupted routes file', { backupPath });
       } catch { /* ignore if backup fails */ }
       this.routes.clear();
       this.pathIndex.clear();

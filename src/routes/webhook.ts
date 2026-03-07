@@ -3,7 +3,9 @@ import { routeStore } from '../services/routeStore';
 import { forwardWebhook } from '../services/proxy';
 import { verifyHmacSignature } from '../services/hmac';
 import { webhookRateLimiter } from '../middleware/rateLimiter';
+import { createLogger } from '../services/logger';
 
+const logger = createLogger('Webhook');
 const router = Router();
 
 // Apply rate limiting to all webhook routes
@@ -17,6 +19,8 @@ router.use(webhookRateLimiter);
  * Supports: GET, POST, PUT, PATCH, DELETE
  */
 router.all('/{*path}', async (req: Request, res: Response): Promise<void> => {
+  const startTime = Date.now();
+
   // Express 5 wildcard params return an array of path segments
   const rawPath = (req.params as Record<string, string | string[]>).path;
   const routePath = (Array.isArray(rawPath) ? rawPath.join('/') : String(rawPath || '')).replace(/^\//, '');
@@ -48,10 +52,12 @@ router.all('/{*path}', async (req: Request, res: Response): Promise<void> => {
   }
 
   // Verify HMAC signature if configured for this route
+  let hmacVerified: boolean | null = null;
   if (route.hmacSecret) {
     const hmacResult = verifyHmacSignature(req, route);
+    hmacVerified = hmacResult.valid;
     if (!hmacResult.valid) {
-      console.warn(`[Webhook] HMAC verification failed for route "${route.path}": ${hmacResult.error}`);
+      logger.warn('HMAC verification failed', { route: route.path, error: hmacResult.error });
       res.status(401).json({ error: 'Webhook signature verification failed' });
       return;
     }
@@ -59,6 +65,7 @@ router.all('/{*path}', async (req: Request, res: Response): Promise<void> => {
 
   try {
     const result = await forwardWebhook(req, route);
+    const durationMs = Date.now() - startTime;
 
     // Forward select response headers from upstream
     const safeHeaders = ['content-type', 'x-request-id'];
@@ -68,9 +75,36 @@ router.all('/{*path}', async (req: Request, res: Response): Promise<void> => {
       }
     }
 
+    // Log at appropriate level based on status code
+    const meta: Record<string, unknown> = {
+      method: req.method,
+      path: routePath,
+      route: route.name,
+      status: result.status,
+      durationMs,
+    };
+    if (hmacVerified !== null) {
+      meta.hmacVerified = hmacVerified;
+    }
+
+    if (result.status >= 500) {
+      logger.error('Upstream returned server error', meta);
+    } else if (result.status >= 400) {
+      logger.warn('Upstream returned client error', meta);
+    } else {
+      logger.info('Forwarded request', meta);
+    }
+
     res.status(result.status).send(result.body);
   } catch (err) {
-    console.error('[Webhook] Unexpected error forwarding webhook:', err instanceof Error ? err.message : 'Unknown error');
+    const durationMs = Date.now() - startTime;
+    logger.error('Unexpected error forwarding webhook', {
+      method: req.method,
+      path: routePath,
+      route: route.name,
+      durationMs,
+      error: err instanceof Error ? err.message : 'Unknown error',
+    });
     res.status(500).json({ error: 'Internal proxy error' });
   }
 });

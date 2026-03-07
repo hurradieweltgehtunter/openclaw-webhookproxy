@@ -1,6 +1,9 @@
 import type { Request } from 'express';
 import { config } from '../config';
+import { createLogger } from './logger';
 import type { WebhookRoute } from '../types';
+
+const logger = createLogger('Proxy');
 
 /** Max upstream response body size (10 MB) to prevent OOM from malicious upstreams */
 const MAX_RESPONSE_BODY_SIZE = 10 * 1024 * 1024;
@@ -164,7 +167,7 @@ export async function forwardWebhook(req: Request, route: WebhookRoute): Promise
 
     const errMsg = err instanceof Error ? err.message : 'Unknown error';
     const cause = err instanceof Error && 'cause' in err && err.cause instanceof Error ? err.cause.message : '';
-    console.error(`[Proxy] Failed to forward to ${targetUrl}:`, cause ? `${errMsg} (cause: ${cause})` : errMsg);
+    logger.error('Failed to forward request', { targetUrl, error: errMsg, ...(cause ? { cause } : {}) });
     return {
       status: 502,
       headers: {},

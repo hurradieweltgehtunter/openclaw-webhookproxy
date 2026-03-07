@@ -1,4 +1,20 @@
 import path from 'path';
+import type { LogLevel } from './services/logger';
+
+/** Valid log level values */
+const VALID_LOG_LEVELS = new Set<string>(['debug', 'info', 'warn', 'error']);
+
+/**
+ * Parses and validates the LOG_LEVEL environment variable.
+ * @returns A valid LogLevel, defaulting to 'info' if unset or invalid
+ */
+function parseLogLevel(envVar: string | undefined): LogLevel {
+  const raw = envVar?.toLowerCase().trim();
+  if (raw && VALID_LOG_LEVELS.has(raw)) {
+    return raw as LogLevel;
+  }
+  return 'info';
+}
 
 /**
  * Parses an integer from an environment variable with a default fallback.
@@ -62,6 +78,9 @@ export const config = {
 
   /** Node environment */
   nodeEnv: process.env.NODE_ENV || 'production',
+
+  /** Log level: debug | info | warn | error */
+  logLevel: parseLogLevel(process.env.LOG_LEVEL),
 
   /** Request timeout for proxied requests in ms */
   proxyTimeoutMs: parseIntEnv(process.env.PROXY_TIMEOUT_MS, 30000, 'PROXY_TIMEOUT_MS', 1000),

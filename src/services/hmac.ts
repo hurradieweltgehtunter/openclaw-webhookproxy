@@ -1,6 +1,9 @@
 import crypto from 'crypto';
 import type { Request } from 'express';
+import { createLogger } from './logger';
 import type { WebhookRoute, HmacEncoding } from '../types';
+
+const logger = createLogger('HMAC');
 
 /** Regex for validating hex-encoded signatures */
 const HEX_REGEX = /^[0-9a-fA-F]+$/;
@@ -71,11 +74,11 @@ function validateTimestamp(timestampStr: string): string | null {
   const now = Math.floor(Date.now() / 1000);
   const age = now - timestamp;
   if (age > MAX_TIMESTAMP_AGE_SECONDS) {
-    console.warn(`[HMAC] Timestamp too old: ${age}s > ${MAX_TIMESTAMP_AGE_SECONDS}s (server: ${now}, webhook: ${timestamp})`);
+    logger.warn('Timestamp too old', { ageSeconds: age, maxAgeSeconds: MAX_TIMESTAMP_AGE_SECONDS, serverTime: now, webhookTime: timestamp });
     return `Timestamp too old (${age}s > ${MAX_TIMESTAMP_AGE_SECONDS}s)`;
   }
   if (age < -60) {
-    console.warn(`[HMAC] Timestamp in future: ${-age}s (server: ${now}, webhook: ${timestamp})`);
+    logger.warn('Timestamp in future', { offsetSeconds: -age, serverTime: now, webhookTime: timestamp });
     return 'Timestamp is in the future';
   }
   return null;
