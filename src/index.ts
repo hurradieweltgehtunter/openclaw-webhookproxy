@@ -1,10 +1,13 @@
 import express from 'express';
 import { config, validateConfig } from './config';
 import { routeStore } from './services/routeStore';
+import { createLogger, setLogLevel } from './services/logger';
 import { securityHeaders, noCache } from './middleware/security';
 import { initializeHostAllowlist, hostAllowlistGuard } from './middleware/hostAllowlist';
 import webhookRoutes from './routes/webhook';
 import managementRoutes from './routes/management';
+
+const logger = createLogger('Server');
 
 /**
  * OpenClaw Webhook Proxy
@@ -15,6 +18,9 @@ import managementRoutes from './routes/management';
 async function main(): Promise<void> {
   // Validate required configuration
   validateConfig();
+
+  // Apply validated log level from config
+  setLogLevel(config.logLevel);
 
   // Initialize the persistent route store and host allowlist
   await routeStore.initialize();
@@ -75,33 +81,36 @@ async function main(): Promise<void> {
   // Global error handler — must have exactly 4 params for Express to recognize it
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   app.use((err: Error, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
-    console.error(`[Server] Unhandled error on ${_req.method} ${_req.originalUrl}:`, err.message);
+    logger.error('Unhandled error', { method: _req.method, url: _req.originalUrl, error: err.message });
     if (!res.headersSent) {
       res.status(500).json({ error: 'Internal server error' });
     }
   });
 
   const server = app.listen(config.port, () => {
-    console.log(`[Server] Webhook proxy running on port ${config.port}`);
-    console.log(`[Server] Environment: ${config.nodeEnv}`);
-    console.log(`[Server] Routes loaded: ${routeStore.getAll().length}`);
-    console.log(`[Server] Webhook endpoint: POST /webhooks/<route-path>`);
-    console.log(`[Server] Management API: /api/routes (Bearer auth required)`);
+    logger.info('Webhook proxy started', {
+      port: config.port,
+      environment: config.nodeEnv,
+      logLevel: config.logLevel,
+      routesLoaded: routeStore.getAll().length,
+    });
+    logger.info('Webhook endpoint: POST /webhooks/<route-path>');
+    logger.info('Management API: /api/routes (Bearer auth required)');
     if (config.allowedManagementHosts) {
-      console.log(`[Server] Management API restricted to: ${config.allowedManagementHosts.join(', ')}`);
+      logger.info('Management API host restriction active', { allowedHosts: config.allowedManagementHosts.join(', ') });
     }
   });
 
   // Graceful shutdown — finish in-flight requests before exiting
   const shutdown = (signal: string) => {
-    console.log(`[Server] ${signal} received, shutting down gracefully`);
+    logger.info('Shutdown signal received', { signal });
     server.close(() => {
-      console.log('[Server] All connections closed');
+      logger.info('All connections closed');
       process.exit(0);
     });
     // Force exit after 10 seconds if connections don't close
     setTimeout(() => {
-      console.error('[Server] Forced shutdown after timeout');
+      logger.error('Forced shutdown after timeout');
       process.exit(1);
     }, 10_000).unref();
   };
@@ -111,6 +120,6 @@ async function main(): Promise<void> {
 }
 
 main().catch((err) => {
-  console.error('[Server] Fatal startup error:', err.message);
+  logger.error('Fatal startup error', { error: err.message });
   process.exit(1);
 });

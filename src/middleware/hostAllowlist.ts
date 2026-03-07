@@ -2,6 +2,9 @@ import type { Request, Response, NextFunction } from 'express';
 import net from 'net';
 import dns from 'dns/promises';
 import { config } from '../config';
+import { createLogger } from '../services/logger';
+
+const logger = createLogger('HostAllowlist');
 
 /**
  * Parsed CIDR range for efficient matching.
@@ -74,14 +77,14 @@ export async function initializeHostAllowlist(): Promise<void> {
     const cidr = parseCIDR(trimmed);
     if (cidr) {
       cidrs.push(cidr);
-      console.log(`[HostAllowlist] Added CIDR range: ${trimmed}`);
+      logger.info('Added CIDR range', { cidr: trimmed });
       continue;
     }
 
     // Check if it's already an IP
     if (net.isIPv4(trimmed) || net.isIPv6(trimmed)) {
       ips.add(trimmed);
-      console.log(`[HostAllowlist] Added IP: ${trimmed}`);
+      logger.info('Added IP', { ip: trimmed });
       continue;
     }
 
@@ -107,12 +110,12 @@ export async function initializeHostAllowlist(): Promise<void> {
       }
 
       if (resolvedCount > 0) {
-        console.log(`[HostAllowlist] Resolved "${trimmed}" to ${resolvedCount} address(es)`);
+        logger.info('Resolved hostname', { hostname: trimmed, addressCount: resolvedCount });
       } else {
-        console.warn(`[HostAllowlist] WARNING: Could not resolve "${trimmed}" — no DNS results`);
+        logger.warn('Could not resolve hostname, no DNS results', { hostname: trimmed });
       }
     } catch (err) {
-      console.warn(`[HostAllowlist] WARNING: Failed to resolve "${trimmed}":`, err instanceof Error ? err.message : 'Unknown error');
+      logger.warn('Failed to resolve hostname', { hostname: trimmed, error: err instanceof Error ? err.message : 'Unknown error' });
     }
   }
 
@@ -120,7 +123,7 @@ export async function initializeHostAllowlist(): Promise<void> {
   resolvedCIDRs = cidrs;
   initialized = true;
 
-  console.log(`[HostAllowlist] Allowlist active: ${ips.size} IP(s), ${cidrs.length} CIDR range(s)`);
+  logger.info('Allowlist active', { ipCount: ips.size, cidrCount: cidrs.length });
 }
 
 /**
@@ -138,7 +141,7 @@ export function hostAllowlistGuard(req: Request, res: Response, next: NextFuncti
   }
 
   if (!initialized) {
-    console.error('[HostAllowlist] Allowlist not initialized — rejecting request');
+    logger.error('Allowlist not initialized, rejecting request');
     res.status(503).json({ error: 'Service initializing' });
     return;
   }
@@ -146,7 +149,7 @@ export function hostAllowlistGuard(req: Request, res: Response, next: NextFuncti
   const clientIP = req.ip;
 
   if (!clientIP) {
-    console.warn('[HostAllowlist] Request with no IP — denied');
+    logger.warn('Request with no IP, denied');
     res.status(403).json({ error: 'Forbidden' });
     return;
   }
@@ -176,6 +179,6 @@ export function hostAllowlistGuard(req: Request, res: Response, next: NextFuncti
     return;
   }
 
-  console.warn(`[HostAllowlist] Denied management API access from ${clientIP}`);
+  logger.warn('Denied management API access', { ip: clientIP });
   res.status(403).json({ error: 'Forbidden' });
 }

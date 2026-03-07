@@ -156,13 +156,12 @@ server.registerTool(
       path: z
         .string()
         .describe(
-          "URL path segment for the webhook endpoint (e.g., 'linear'). Alphanumeric, hyphens, underscores only."
+          "URL path segment for the incoming webhook endpoint (e.g., 'linear'). Alphanumeric, hyphens, underscores, slashes."
         ),
-      targetUrl: z
+      targetPath: z
         .string()
-        .url()
         .describe(
-          "The OpenClaw target URL to forward webhooks to (must be HTTPS)"
+          "Path appended to the proxy's FORWARD_BASE_URL/hooks/ for forwarding (e.g., 'callflows/call-completed'). Alphanumeric, hyphens, underscores, slashes."
         ),
       description: z
         .string()
@@ -204,16 +203,16 @@ server.registerTool(
           'Prefix to strip from the signature header value before comparison (default: "sha256="). Only used in "raw" mode. Examples: "sha256=" (GitHub), "" (Linear, no prefix). Ignored by stripe/slack/svix modes which parse their own header format.'
         ),
       hmacPayloadMode: z
-        .enum(["raw", "stripe", "slack", "svix"])
+        .enum(["raw", "stripe", "slack", "svix", "elevenlabs"])
         .optional()
         .describe(
-          'Payload construction mode (default: "raw"). Determines how the signed payload is built: "raw" = HMAC over raw body (GitHub, Linear); "stripe" = parses t=,v1= from stripe-signature header, HMAC over "{timestamp}.{body}"; "slack" = reads x-slack-request-timestamp, HMAC over "v0:{timestamp}:{body}"; "svix" = reads webhook-id + webhook-timestamp, HMAC over "{msg_id}.{timestamp}.{body}" (ElevenLabs). Stripe/slack/svix modes include replay protection (5-min timestamp window).'
+          'Payload construction mode (default: "raw"). "raw" = HMAC over raw body (GitHub, Linear); "stripe" = parses t=,v1= header, HMAC over "{timestamp}.{body}"; "elevenlabs" = parses t=,v0= from elevenlabs-signature header, HMAC over "{timestamp}.{body}"; "slack" = reads x-slack-request-timestamp, HMAC over "v0:{timestamp}:{body}"; "svix" = reads webhook-id + webhook-timestamp, HMAC over "{msg_id}.{timestamp}.{body}". Stripe/elevenlabs/slack/svix modes include replay protection (5-min timestamp window).'
         ),
     },
   },
-  async ({ name, path, targetUrl, description, methods, hmacSecret, hmacHeader, hmacAlgorithm, hmacEncoding, hmacPrefix, hmacPayloadMode }) => {
+  async ({ name, path, targetPath, description, methods, hmacSecret, hmacHeader, hmacAlgorithm, hmacEncoding, hmacPrefix, hmacPayloadMode }) => {
     try {
-      const body: Record<string, unknown> = { name, path, targetUrl };
+      const body: Record<string, unknown> = { name, path, targetPath };
       if (description !== undefined) body.description = description;
       if (methods !== undefined) body.methods = methods;
       if (hmacSecret !== undefined) body.hmacSecret = hmacSecret;
@@ -248,12 +247,11 @@ server.registerTool(
     inputSchema: {
       id: z.string().describe("The route UUID to update"),
       name: z.string().optional().describe("New human-readable name"),
-      path: z.string().optional().describe("New URL path segment"),
-      targetUrl: z
+      path: z.string().optional().describe("New incoming webhook path segment"),
+      targetPath: z
         .string()
-        .url()
         .optional()
-        .describe("New target URL (must be HTTPS)"),
+        .describe("New target path for forwarding (appended to FORWARD_BASE_URL/hooks/)"),
       description: z.string().optional().describe("New description"),
       methods: z
         .array(z.enum(["GET", "POST", "PUT", "PATCH", "DELETE"]))
@@ -295,19 +293,19 @@ server.registerTool(
           'Prefix to strip from signature header (only used in "raw" mode). Examples: "sha256=" (GitHub), "" (Linear). Ignored by stripe/slack/svix modes.'
         ),
       hmacPayloadMode: z
-        .enum(["raw", "stripe", "slack", "svix"])
+        .enum(["raw", "stripe", "slack", "svix", "elevenlabs"])
         .optional()
         .describe(
-          'Payload construction mode. "raw" = body only (GitHub, Linear); "stripe" = timestamp.body; "slack" = v0:timestamp:body; "svix" = msg_id.timestamp.body. Stripe/slack/svix include replay protection.'
+          'Payload construction mode. "raw" = body only (GitHub, Linear); "stripe" = t=,v1= timestamp.body; "elevenlabs" = t=,v0= timestamp.body; "slack" = v0:timestamp:body; "svix" = msg_id.timestamp.body. Stripe/elevenlabs/slack/svix include replay protection.'
         ),
     },
   },
-  async ({ id, name, path, targetUrl, description, methods, active, hmacSecret, hmacHeader, hmacAlgorithm, hmacEncoding, hmacPrefix, hmacPayloadMode }) => {
+  async ({ id, name, path, targetPath, description, methods, active, hmacSecret, hmacHeader, hmacAlgorithm, hmacEncoding, hmacPrefix, hmacPayloadMode }) => {
     try {
       const body: Record<string, unknown> = {};
       if (name !== undefined) body.name = name;
       if (path !== undefined) body.path = path;
-      if (targetUrl !== undefined) body.targetUrl = targetUrl;
+      if (targetPath !== undefined) body.targetPath = targetPath;
       if (description !== undefined) body.description = description;
       if (methods !== undefined) body.methods = methods;
       if (active !== undefined) body.active = active;

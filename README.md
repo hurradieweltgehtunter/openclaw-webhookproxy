@@ -18,7 +18,7 @@ External Platform (Linear, 11Labs, etc.)
 |  - Header inject  |
 +-------------------+
         |
-        | POST /webhooks/linear + x-openclaw-token header
+        | POST {FORWARD_BASE_URL}/hooks/{targetPath} + x-openclaw-token header
         v
 +-------------------+
 | OpenClaw          |
@@ -33,6 +33,7 @@ External Platform (Linear, 11Labs, etc.)
 |---|---|---|---|
 | `WEBHOOK_PROXY_API_KEY` | Yes | — | API key for management endpoints (min 32 chars). Generate with `openssl rand -hex 32` |
 | `OPENCLAW_HOOKS_TOKEN` | Yes | — | Your OpenClaw `hooks.token` value, injected into forwarded requests |
+| `FORWARD_BASE_URL` | Yes | — | Base URL for forwarding webhooks (e.g., `http://openclaw.railway.internal:18789`). The proxy appends `/hooks/{targetPath}` to this. |
 | `OPENCLAW_AUTH_MODE` | No | `header` | How to inject token: `header` (x-openclaw-token) or `bearer` (Authorization: Bearer) |
 | `PORT` | No | `3000` | Server port (Railway sets this automatically) |
 | `ROUTES_FILE_PATH` | No | `./data/routes.json` | Path to persistent routes file |
@@ -43,7 +44,6 @@ External Platform (Linear, 11Labs, etc.)
 | `MAX_BODY_SIZE` | No | `5mb` | Maximum request body size |
 | `PROXY_TIMEOUT_MS` | No | `30000` | Upstream request timeout (ms) |
 | `ALLOWED_MANAGEMENT_HOSTS` | No | — | Restrict management API to specific hosts. Comma-separated IPs, CIDR ranges, or hostnames (e.g., `10.0.0.5,192.168.1.0/24,openclaw.railway.internal`) |
-| `ALLOWED_INTERNAL_TARGETS` | No | — | Internal hostnames allowed as `targetUrl` destinations. Bypasses HTTPS and private-domain SSRF checks. Comma-separated (e.g., `openclaw.railway.internal`) |
 
 ### Deploy on Railway
 
@@ -95,9 +95,10 @@ Content-Type: application/json
 
 The proxy:
 1. Looks up the route by path (`linear`)
-2. Injects the `x-openclaw-token` header (or `Authorization: Bearer`, configurable)
-3. Forwards the entire request (body + allowlisted headers) to the configured target URL
-4. Returns the upstream response
+2. Verifies the HMAC signature (if configured)
+3. Injects the `x-openclaw-token` header (or `Authorization: Bearer`, configurable)
+4. Forwards the request to `{FORWARD_BASE_URL}/hooks/{targetPath}` with allowlisted headers
+5. Returns the upstream response
 
 ### Management API
 
@@ -120,7 +121,7 @@ Content-Type: application/json
 {
   "name": "Linear Webhook",
   "path": "linear",
-  "targetUrl": "https://your-openclaw.railway.app/webhooks/linear",
+  "targetPath": "linear",
   "description": "Linear issue events",
   "methods": ["POST"]
 }
@@ -129,10 +130,16 @@ Content-Type: application/json
 | Field | Required | Default | Description |
 |---|---|---|---|
 | `name` | Yes | — | Human-readable name |
-| `path` | Yes | — | URL path segment (alphanumeric, hyphens, underscores) |
-| `targetUrl` | Yes | — | OpenClaw target URL (must be HTTPS unless host is in `ALLOWED_INTERNAL_TARGETS`) |
+| `path` | Yes | — | Incoming URL path segment (alphanumeric, hyphens, underscores, slashes) |
+| `targetPath` | Yes | — | Forwarding path appended to `FORWARD_BASE_URL/hooks/` |
 | `description` | No | `""` | Description |
 | `methods` | No | `["POST"]` | Allowed HTTP methods |
+| `hmacSecret` | No | `null` | HMAC shared secret for signature verification. `null` = no verification. |
+| `hmacHeader` | No | `"x-hub-signature-256"` | Request header containing the signature (lowercase) |
+| `hmacAlgorithm` | No | `"sha256"` | Hash algorithm (`sha256` or `sha1`) |
+| `hmacEncoding` | No | `"hex"` | Signature encoding (`hex` or `base64`) |
+| `hmacPrefix` | No | `"sha256="` | Prefix to strip before comparison (only used in `raw` mode) |
+| `hmacPayloadMode` | No | `"raw"` | Payload construction mode (see HMAC section below) |
 
 #### Get Route
 
@@ -188,7 +195,7 @@ Example `routes.json`:
       "name": "Linear Webhook",
       "description": "Linear issue and project events",
       "path": "linear",
-      "targetUrl": "https://openclaw.railway.app/webhooks/linear",
+      "targetPath": "linear",
       "methods": ["POST"],
       "active": true,
       "createdAt": "2026-03-07T06:00:00.000Z",
@@ -198,6 +205,56 @@ Example `routes.json`:
 }
 ```
 
+## HMAC Webhook Signature Verification
+
+Each route can optionally verify incoming webhook signatures via HMAC. Set `hmacSecret` to enable verification — requests with invalid or missing signatures are rejected with `401`.
+
+### Payload Modes
+
+Different webhook providers sign payloads differently. The `hmacPayloadMode` field controls how the signed payload is constructed:
+
+| Mode | Provider | Header Format | Signed Payload | Encoding |
+|---|---|---|---|---|
+| `raw` | GitHub, Linear | `<prefix><signature>` | Raw body | `hex` |
+| `stripe` | Stripe | `t=<ts>,v1=<hex>` | `{timestamp}.{body}` | `hex` |
+| `elevenlabs` | ElevenLabs | `t=<ts>,v0=<hex>` | `{timestamp}.{body}` | `hex` |
+| `slack` | Slack | `v0=<hex>` + separate timestamp header | `v0:{timestamp}:{body}` | `hex` |
+| `svix` | Svix-powered providers | `v1,<base64>` + separate id/timestamp headers | `{msg_id}.{timestamp}.{body}` | `base64` |
+
+### Provider Quick-Reference
+
+**GitHub** (raw mode):
+```json
+{ "hmacSecret": "<secret>", "hmacHeader": "x-hub-signature-256", "hmacPrefix": "sha256=", "hmacPayloadMode": "raw" }
+```
+
+**Linear** (raw mode):
+```json
+{ "hmacSecret": "<secret>", "hmacHeader": "x-linear-signature", "hmacPrefix": "", "hmacPayloadMode": "raw" }
+```
+
+**Stripe**:
+```json
+{ "hmacSecret": "<whsec_...>", "hmacHeader": "stripe-signature", "hmacPayloadMode": "stripe" }
+```
+
+**ElevenLabs**:
+```json
+{ "hmacSecret": "<secret>", "hmacHeader": "elevenlabs-signature", "hmacPayloadMode": "elevenlabs" }
+```
+
+**Slack**:
+```json
+{ "hmacSecret": "<signing_secret>", "hmacHeader": "x-slack-signature", "hmacPayloadMode": "slack" }
+```
+
+### Security Properties
+
+- **Constant-time comparison** via `crypto.timingSafeEqual` (prevents timing attacks)
+- **Replay protection** for `stripe`, `elevenlabs`, `slack`, and `svix` modes (5-minute timestamp window)
+- **Timing-leak resistance**: HMAC is always computed even when the header is missing/invalid
+- **Secret redaction**: API responses never return the secret, only `hmacSecretSet: true/false`
+
 ## Security
 
 ### Implemented Security Measures
@@ -205,21 +262,11 @@ Example `routes.json`:
 - **Rate limiting** per IP on both webhook and management endpoints
 - **API key authentication** with SHA-256 hashed constant-time comparison (no length oracle, no timing attacks)
 - **Helmet security headers** (CSP, HSTS, X-Content-Type-Options, etc.)
-- **SSRF protection** (comprehensive, multi-layer):
-  - **DNS rebinding protection**: resolves hostnames at fetch time and validates resolved IPs against private ranges (prevents TOCTOU attacks)
-  - Blocks all private/reserved IPv4 ranges (RFC 1918, link-local, loopback, CGN, multicast)
-  - Blocks IPv6 loopback, link-local, unique-local addresses
-  - Blocks IPv6-mapped IPv4 (e.g., `::ffff:127.0.0.1`, `::ffff:7f00:1`)
-  - Blocks IPv6 6to4 addresses (`2002::/16`) with embedded private IPv4
-  - Blocks IPv6 Teredo addresses (`2001:0000::/32`) with embedded private IPv4
-  - Blocks `.internal`, `.local`, `.localhost` domain suffixes
-  - Blocks cloud metadata endpoints (169.254.169.254, metadata.google.internal)
-  - Blocks decimal IP representations (e.g., `2130706433`)
-  - Blocks credentials in URLs
+- **SSRF-safe by design**: forwarding base URL is operator-controlled via `FORWARD_BASE_URL` env var — routes only specify a path, not a full URL. No user-controlled target URLs.
   - Disables redirect following (`redirect: 'error'`) to prevent open-redirect SSRF
-  - Uses Node.js `net.isIPv4`/`net.isIPv6` for proper IP classification
+  - Target path validation blocks path traversal (`..`)
 - **Header allowlist**: only safe webhook-related headers forwarded (no `Authorization`, `Cookie`, etc.)
-- **URL validation**: enforces HTTPS, proper URL parsing via `URL` constructor, no credentials, no fragments
+- **Target path validation**: alphanumeric + hyphens/underscores/slashes only, no traversal
 - **Input validation**: length limits, control character rejection, method whitelist, array size limits, UUID format validation on route IDs
 - **Prototype pollution prevention**: request bodies sanitized to known fields only
 - **Raw body preservation**: original request bytes preserved for HMAC signature integrity
@@ -249,7 +296,7 @@ OpenClaw can programmatically manage proxy routes via the management API:
 
 ```typescript
 // Create a new webhook route from OpenClaw
-const response = await fetch('https://webhook-proxy.railway.app/api/routes', {
+const response = await fetch(`${process.env.WEBHOOK_PROXY_URL}/api/routes`, {
   method: 'POST',
   headers: {
     'Authorization': `Bearer ${process.env.WEBHOOK_PROXY_API_KEY}`,
@@ -258,7 +305,7 @@ const response = await fetch('https://webhook-proxy.railway.app/api/routes', {
   body: JSON.stringify({
     name: 'New Integration',
     path: 'my-integration',
-    targetUrl: 'https://openclaw.railway.app/webhooks/my-integration',
+    targetPath: 'my-integration',
   }),
 });
 ```

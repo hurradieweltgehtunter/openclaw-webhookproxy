@@ -10,9 +10,10 @@ export type HmacEncoding = 'hex' | 'base64';
  * - "raw": HMAC over the raw request body (GitHub, Linear)
  * - "stripe": HMAC over "{timestamp}.{body}" with structured header parsing (Stripe)
  * - "slack": HMAC over "v0:{timestamp}:{body}" (Slack)
- * - "svix": HMAC over "{msg_id}.{timestamp}.{body}" (ElevenLabs, Svix-powered providers)
+ * - "svix": HMAC over "{msg_id}.{timestamp}.{body}" (Svix-powered providers)
+ * - "elevenlabs": HMAC over "{timestamp}.{body}" with "t=<ts>,v0=<hex>" header (ElevenLabs)
  */
-export type HmacPayloadMode = 'raw' | 'stripe' | 'slack' | 'svix';
+export type HmacPayloadMode = 'raw' | 'stripe' | 'slack' | 'svix' | 'elevenlabs';
 
 /**
  * Webhook route definition.
@@ -27,8 +28,8 @@ export interface WebhookRoute {
   description: string;
   /** The incoming path segment (e.g., "linear-events") — used as /webhooks/:routeId */
   path: string;
-  /** The full OpenClaw target URL to forward to */
-  targetUrl: string;
+  /** Target path appended to FORWARD_BASE_URL/hooks/ (e.g., "callflows/call-completed") */
+  targetPath: string;
   /** Allowed HTTP methods (defaults to ["POST"]) */
   methods: string[];
   /** Whether this route is active */
@@ -58,7 +59,7 @@ export interface CreateRoutePayload {
   name: string;
   description?: string;
   path: string;
-  targetUrl: string;
+  targetPath: string;
   methods?: string[];
   /** HMAC shared secret. If provided, incoming webhooks must include a valid signature. */
   hmacSecret?: string | null;
@@ -81,7 +82,7 @@ export interface UpdateRoutePayload {
   name?: string;
   description?: string;
   path?: string;
-  targetUrl?: string;
+  targetPath?: string;
   methods?: string[];
   active?: boolean;
   /** HMAC shared secret. Set to null to disable HMAC verification. */

@@ -1,6 +1,9 @@
 import crypto from 'crypto';
 import type { Request } from 'express';
+import { createLogger } from './logger';
 import type { WebhookRoute, HmacEncoding } from '../types';
+
+const logger = createLogger('HMAC');
 
 /** Regex for validating hex-encoded signatures */
 const HEX_REGEX = /^[0-9a-fA-F]+$/;
@@ -71,11 +74,11 @@ function validateTimestamp(timestampStr: string): string | null {
   const now = Math.floor(Date.now() / 1000);
   const age = now - timestamp;
   if (age > MAX_TIMESTAMP_AGE_SECONDS) {
-    console.warn(`[HMAC] Timestamp too old: ${age}s > ${MAX_TIMESTAMP_AGE_SECONDS}s (server: ${now}, webhook: ${timestamp})`);
+    logger.warn('Timestamp too old', { ageSeconds: age, maxAgeSeconds: MAX_TIMESTAMP_AGE_SECONDS, serverTime: now, webhookTime: timestamp });
     return `Timestamp too old (${age}s > ${MAX_TIMESTAMP_AGE_SECONDS}s)`;
   }
   if (age < -60) {
-    console.warn(`[HMAC] Timestamp in future: ${-age}s (server: ${now}, webhook: ${timestamp})`);
+    logger.warn('Timestamp in future', { offsetSeconds: -age, serverTime: now, webhookTime: timestamp });
     return 'Timestamp is in the future';
   }
   return null;
@@ -123,23 +126,29 @@ function handleRawMode(
 }
 
 /**
- * Extracts signature and constructs signed payload for "stripe" mode.
+ * Extracts signature and constructs signed payload for timestamp-dot-body modes.
  * Used by: Stripe (stripe-signature: t=<timestamp>,v1=<hex>)
+ *          ElevenLabs (elevenlabs-signature: t=<timestamp>,v0=<hex>)
  *
  * Payload: "{timestamp}.{body}"
- * Signature: parsed from structured header (v1 field)
+ * Signature: parsed from structured header (versionKey field)
+ *
+ * @param versionKey - The signature version key to extract (e.g., "v1" for Stripe, "v0" for ElevenLabs)
+ * @param modeName - Human-readable mode name for error messages
  */
-function handleStripeMode(
+function handleTimestampDotBodyMode(
   req: Request,
   route: WebhookRoute,
-  rawBody: Buffer
+  rawBody: Buffer,
+  versionKey: string,
+  modeName: string
 ): { payload: Buffer; signature: string; encoding: HmacEncoding } | HmacVerificationResult {
   const headerValue = req.headers[route.hmacHeader];
   if (!headerValue || typeof headerValue !== 'string') {
     return { valid: false, error: `Missing signature header: ${route.hmacHeader}` };
   }
 
-  // Parse structured header: "t=1614556828,v1=<hex>,v0=<hex_legacy>"
+  // Parse structured header: "t=1614556828,v1=<hex>" or "t=1614556828,v0=<hex>"
   const parts = headerValue.split(',');
   let timestamp: string | undefined;
   let signature: string | undefined;
@@ -150,16 +159,16 @@ function handleStripeMode(
     const key = part.slice(0, eqIdx);
     const value = part.slice(eqIdx + 1);
     if (key === 't') timestamp = value;
-    if (key === 'v1') signature = value;
+    if (key === versionKey) signature = value;
   }
 
   if (!timestamp || !signature) {
-    return { valid: false, error: 'Invalid Stripe signature header format' };
+    return { valid: false, error: `Invalid ${modeName} signature header format` };
   }
 
   const tsError = validateTimestamp(timestamp);
   if (tsError) {
-    return { valid: false, error: `Stripe: ${tsError}` };
+    return { valid: false, error: `${modeName}: ${tsError}` };
   }
 
   // Construct the signed payload: "{timestamp}.{body}"
@@ -287,7 +296,8 @@ function handleSvixMode(
  * - "raw": GitHub, Linear — HMAC over raw body
  * - "stripe": Stripe — HMAC over "{timestamp}.{body}", structured header
  * - "slack": Slack — HMAC over "v0:{timestamp}:{body}", replay protection
- * - "svix": ElevenLabs — HMAC over "{msg_id}.{timestamp}.{body}", base64
+ * - "svix": Svix-powered providers — HMAC over "{msg_id}.{timestamp}.{body}", base64
+ * - "elevenlabs": ElevenLabs — HMAC over "{timestamp}.{body}", "t=<ts>,v0=<hex>" header
  *
  * Security properties:
  * - Uses crypto.timingSafeEqual for constant-time comparison (prevents timing attacks)
@@ -335,7 +345,9 @@ export function verifyHmacSignature(req: Request, route: WebhookRoute): HmacVeri
     case 'svix':
       return verifySvixMode(req, route, rawBody, secret);
     case 'stripe':
-      return verifyStandardMode(handleStripeMode(req, route, rawBody), route, rawBody, secret);
+      return verifyStandardMode(handleTimestampDotBodyMode(req, route, rawBody, 'v1', 'Stripe'), route, rawBody, secret);
+    case 'elevenlabs':
+      return verifyStandardMode(handleTimestampDotBodyMode(req, route, rawBody, 'v0', 'ElevenLabs'), route, rawBody, secret);
     case 'slack':
       return verifyStandardMode(handleSlackMode(req, route, rawBody), route, rawBody, secret);
     case 'raw':
