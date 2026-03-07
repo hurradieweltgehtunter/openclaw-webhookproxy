@@ -1,0 +1,46 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended",
+    "group:monorepos",
+    ":separateMajorReleases"
+  ],
+  "schedule": ["before 6am on Monday"],
+  "timezone": "Europe/Berlin",
+  "automerge": false,
+  "packageRules": [
+    {
+      "description": "Auto-merge patch updates after 3 days (direct to branch, no PR noise)",
+      "matchUpdateTypes": ["patch", "digest"],
+      "automerge": true,
+      "automergeType": "branch",
+      "minimumReleaseAge": "3 days"
+    },
+    {
+      "description": "Auto-merge minor updates after 5 days (as PR for visibility)",
+      "matchUpdateTypes": ["minor"],
+      "automerge": true,
+      "automergeType": "pr",
+      "minimumReleaseAge": "5 days"
+    },
+    {
+      "description": "Major updates require manual review",
+      "matchUpdateTypes": ["major"],
+      "automerge": false,
+      "labels": ["major-update", "needs-review"]
+    },
+    {
+      "description": "Group all non-major devDependencies into a single PR",
+      "matchDepTypes": ["devDependencies"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "devDependencies (non-major)",
+      "automerge": true,
+      "automergeType": "branch"
+    },
+    {
+      "description": "Group TypeScript ecosystem updates",
+      "matchPackagePatterns": ["^@types/", "^typescript$"],
+      "groupName": "TypeScript ecosystem"
+    }
+  ]
+}
