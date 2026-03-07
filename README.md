@@ -42,6 +42,7 @@ External Platform (Linear, 11Labs, etc.)
 | `RATE_LIMIT_API_WINDOW_MINUTES` | No | `1` | Rate limit window for API (minutes) |
 | `MAX_BODY_SIZE` | No | `5mb` | Maximum request body size |
 | `PROXY_TIMEOUT_MS` | No | `30000` | Upstream request timeout (ms) |
+| `ALLOWED_MANAGEMENT_HOSTS` | No | — | Restrict management API to specific hosts. Comma-separated IPs, CIDR ranges, or hostnames (e.g., `10.0.0.5,192.168.1.0/24,openclaw.railway.internal`) |
 
 ### Deploy on Railway
 
@@ -260,6 +261,56 @@ const response = await fetch('https://webhook-proxy.railway.app/api/routes', {
   }),
 });
 ```
+
+## MCP Server
+
+An [MCP (Model Context Protocol)](https://modelcontextprotocol.io) server is included for AI-assisted route management. This allows Claude Desktop, OpenClaw, or any MCP client to manage webhook routes conversationally.
+
+### Available Tools
+
+| Tool | Description |
+|---|---|
+| `list_routes` | List all configured webhook routes |
+| `get_route` | Get details of a specific route by ID |
+| `create_route` | Create a new webhook route |
+| `update_route` | Update an existing route |
+| `delete_route` | Delete a webhook route |
+
+### Setup
+
+```bash
+cd mcp-server
+npm install
+npm run build
+```
+
+### Claude Desktop Configuration
+
+Add to your `claude_desktop_config.json`:
+
+```json
+{
+  "mcpServers": {
+    "webhook-proxy": {
+      "command": "node",
+      "args": ["/path/to/webhook-proxy/mcp-server/dist/index.js"],
+      "env": {
+        "WEBHOOK_PROXY_URL": "https://your-proxy.railway.app",
+        "WEBHOOK_PROXY_API_KEY": "your-api-key"
+      }
+    }
+  }
+}
+```
+
+### Usage Examples
+
+Once connected, you can ask Claude things like:
+
+- *"List all webhook routes"*
+- *"Create a webhook route for Linear that forwards to https://openclaw.railway.app/webhooks/linear"*
+- *"Disable the Stripe webhook route"*
+- *"Delete the route named 'old-integration'"*
 
 ## License
 

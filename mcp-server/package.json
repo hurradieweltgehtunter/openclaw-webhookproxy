@@ -1,0 +1,28 @@
+{
+  "name": "webhook-proxy-mcp",
+  "version": "1.0.0",
+  "description": "MCP server for managing OpenClaw webhook proxy routes",
+  "type": "module",
+  "bin": {
+    "webhook-proxy-mcp": "./dist/index.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "dev": "tsc && node dist/index.js"
+  },
+  "keywords": ["mcp", "webhook", "proxy", "openclaw"],
+  "author": "Callflows",
+  "license": "ISC",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.27.1",
+    "zod": "^3.25.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.9.3"
+  }
+}

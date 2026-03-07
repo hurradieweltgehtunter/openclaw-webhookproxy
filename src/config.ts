@@ -60,6 +60,13 @@ export const config = {
 
   /** Request timeout for proxied requests in ms */
   proxyTimeoutMs: parseIntEnv(process.env.PROXY_TIMEOUT_MS, 30000, 'PROXY_TIMEOUT_MS', 1000),
+
+  /** Optional: restrict management API to specific hosts/IPs.
+   * Comma-separated list of IPs, CIDR ranges, or hostnames.
+   * If not set, all hosts are allowed. */
+  allowedManagementHosts: process.env.ALLOWED_MANAGEMENT_HOSTS
+    ? process.env.ALLOWED_MANAGEMENT_HOSTS.split(',').map((h) => h.trim()).filter(Boolean)
+    : null,
 };
 
 /**

@@ -2,6 +2,7 @@ import express from 'express';
 import { config, validateConfig } from './config';
 import { routeStore } from './services/routeStore';
 import { securityHeaders, noCache } from './middleware/security';
+import { initializeHostAllowlist, hostAllowlistGuard } from './middleware/hostAllowlist';
 import webhookRoutes from './routes/webhook';
 import managementRoutes from './routes/management';
 
@@ -15,8 +16,9 @@ async function main(): Promise<void> {
   // Validate required configuration
   validateConfig();
 
-  // Initialize the persistent route store
+  // Initialize the persistent route store and host allowlist
   await routeStore.initialize();
+  await initializeHostAllowlist();
 
   const app = express();
 
@@ -51,7 +53,7 @@ async function main(): Promise<void> {
   // Mount route handlers
   // noCache is applied only to management routes, not webhook responses
   app.use('/webhooks', webhookRoutes);
-  app.use('/api', noCache, managementRoutes);
+  app.use('/api', hostAllowlistGuard, noCache, managementRoutes);
 
   // Catch-all 404 for unknown routes
   app.use((_req: express.Request, res: express.Response) => {
@@ -73,6 +75,9 @@ async function main(): Promise<void> {
     console.log(`[Server] Routes loaded: ${routeStore.getAll().length}`);
     console.log(`[Server] Webhook endpoint: POST /webhooks/<route-path>`);
     console.log(`[Server] Management API: /api/routes (Bearer auth required)`);
+    if (config.allowedManagementHosts) {
+      console.log(`[Server] Management API restricted to: ${config.allowedManagementHosts.join(', ')}`);
+    }
   });
 
   // Graceful shutdown — finish in-flight requests before exiting
