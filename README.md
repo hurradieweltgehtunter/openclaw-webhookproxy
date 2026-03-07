@@ -43,6 +43,7 @@ External Platform (Linear, 11Labs, etc.)
 | `MAX_BODY_SIZE` | No | `5mb` | Maximum request body size |
 | `PROXY_TIMEOUT_MS` | No | `30000` | Upstream request timeout (ms) |
 | `ALLOWED_MANAGEMENT_HOSTS` | No | — | Restrict management API to specific hosts. Comma-separated IPs, CIDR ranges, or hostnames (e.g., `10.0.0.5,192.168.1.0/24,openclaw.railway.internal`) |
+| `ALLOWED_INTERNAL_TARGETS` | No | — | Internal hostnames allowed as `targetUrl` destinations. Bypasses HTTPS and private-domain SSRF checks. Comma-separated (e.g., `openclaw.railway.internal`) |
 
 ### Deploy on Railway
 
@@ -129,7 +130,7 @@ Content-Type: application/json
 |---|---|---|---|
 | `name` | Yes | — | Human-readable name |
 | `path` | Yes | — | URL path segment (alphanumeric, hyphens, underscores) |
-| `targetUrl` | Yes | — | OpenClaw target URL (must be HTTPS, no private IPs) |
+| `targetUrl` | Yes | — | OpenClaw target URL (must be HTTPS unless host is in `ALLOWED_INTERNAL_TARGETS`) |
 | `description` | No | `""` | Description |
 | `methods` | No | `["POST"]` | Allowed HTTP methods |
 

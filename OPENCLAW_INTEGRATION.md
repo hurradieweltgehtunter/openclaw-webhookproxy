@@ -37,6 +37,17 @@ External Platform (Linear, Stripe, etc.)
 
 The management API (`/api/routes`) is restricted to `openclaw.railway.internal` via host allowlisting. Only OpenClaw can create, update, or delete routes.
 
+## Environment Variables on Webhook Proxy
+
+These are already configured on the Webhook Proxy Railway service:
+
+| Variable | Value |
+|---|---|
+| `ALLOWED_MANAGEMENT_HOSTS` | `openclaw.railway.internal` |
+| `ALLOWED_INTERNAL_TARGETS` | `openclaw.railway.internal` |
+
+`ALLOWED_INTERNAL_TARGETS` allows OpenClaw's Railway-internal hostname to be used as a `targetUrl` without requiring HTTPS. Without it, the SSRF protection would block `http://openclaw.railway.internal:*` URLs.
+
 ## Environment Variables on OpenClaw
 
 These are already configured on the OpenClaw Railway service:
