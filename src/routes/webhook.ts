@@ -1,6 +1,7 @@
 import { Router, type Request, type Response } from 'express';
 import { routeStore } from '../services/routeStore';
 import { forwardWebhook } from '../services/proxy';
+import { verifyHmacSignature } from '../services/hmac';
 import { webhookRateLimiter } from '../middleware/rateLimiter';
 
 const router = Router();
@@ -44,6 +45,16 @@ router.all('/{*path}', async (req: Request, res: Response): Promise<void> => {
   if (!route.methods.includes(req.method.toUpperCase())) {
     res.status(405).json({ error: `Method ${req.method} not allowed for this webhook route` });
     return;
+  }
+
+  // Verify HMAC signature if configured for this route
+  if (route.hmacSecret) {
+    const hmacResult = verifyHmacSignature(req, route);
+    if (!hmacResult.valid) {
+      console.warn(`[Webhook] HMAC verification failed for route "${route.path}": ${hmacResult.error}`);
+      res.status(401).json({ error: 'Webhook signature verification failed' });
+      return;
+    }
   }
 
   try {

@@ -1,3 +1,9 @@
+/** Supported HMAC hash algorithms */
+export type HmacAlgorithm = 'sha256' | 'sha1';
+
+/** Supported HMAC signature encodings */
+export type HmacEncoding = 'hex' | 'base64';
+
 /**
  * Webhook route definition.
  * Maps an incoming path to an OpenClaw target URL.
@@ -21,6 +27,16 @@ export interface WebhookRoute {
   createdAt: string;
   /** ISO 8601 last-updated timestamp */
   updatedAt: string;
+  /** HMAC shared secret for webhook signature verification. Null = no verification. */
+  hmacSecret: string | null;
+  /** Request header containing the HMAC signature (lowercase) */
+  hmacHeader: string;
+  /** HMAC hash algorithm */
+  hmacAlgorithm: HmacAlgorithm;
+  /** Signature encoding (hex or base64) */
+  hmacEncoding: HmacEncoding;
+  /** Prefix to strip from the header value before comparison (e.g., "sha256=", "v0=", "") */
+  hmacPrefix: string;
 }
 
 /**
@@ -32,6 +48,16 @@ export interface CreateRoutePayload {
   path: string;
   targetUrl: string;
   methods?: string[];
+  /** HMAC shared secret. If provided, incoming webhooks must include a valid signature. */
+  hmacSecret?: string | null;
+  /** Request header containing the signature (default: "x-hub-signature-256") */
+  hmacHeader?: string;
+  /** Hash algorithm (default: "sha256") */
+  hmacAlgorithm?: HmacAlgorithm;
+  /** Signature encoding (default: "hex") */
+  hmacEncoding?: HmacEncoding;
+  /** Prefix to strip before comparison (default: "sha256=") */
+  hmacPrefix?: string;
 }
 
 /**
@@ -44,6 +70,16 @@ export interface UpdateRoutePayload {
   targetUrl?: string;
   methods?: string[];
   active?: boolean;
+  /** HMAC shared secret. Set to null to disable HMAC verification. */
+  hmacSecret?: string | null;
+  /** Request header containing the signature */
+  hmacHeader?: string;
+  /** Hash algorithm */
+  hmacAlgorithm?: HmacAlgorithm;
+  /** Signature encoding */
+  hmacEncoding?: HmacEncoding;
+  /** Prefix to strip before comparison */
+  hmacPrefix?: string;
 }
 
 /**

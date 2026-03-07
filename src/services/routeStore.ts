@@ -92,6 +92,11 @@ class RouteStore {
       active: true,
       createdAt: now,
       updatedAt: now,
+      hmacSecret: payload.hmacSecret ?? null,
+      hmacHeader: (payload.hmacHeader || 'x-hub-signature-256').toLowerCase(),
+      hmacAlgorithm: payload.hmacAlgorithm || 'sha256',
+      hmacEncoding: payload.hmacEncoding || 'hex',
+      hmacPrefix: payload.hmacPrefix ?? 'sha256=',
     };
 
     // Optimistically add to in-memory state for disk serialization
@@ -143,6 +148,16 @@ class RouteStore {
     if (payload.targetUrl !== undefined) route.targetUrl = payload.targetUrl;
     if (payload.methods !== undefined) route.methods = payload.methods.map((m) => m.toUpperCase());
     if (payload.active !== undefined) route.active = payload.active;
+    // hmacSecret: explicit null clears the secret, undefined leaves unchanged
+    if (payload.hmacSecret !== undefined) {
+      const action = payload.hmacSecret ? 'set' : 'cleared';
+      console.log(`[RouteStore] HMAC secret ${action} for route "${route.name}" (${route.id})`);
+      route.hmacSecret = payload.hmacSecret;
+    }
+    if (payload.hmacHeader !== undefined) route.hmacHeader = payload.hmacHeader.toLowerCase();
+    if (payload.hmacAlgorithm !== undefined) route.hmacAlgorithm = payload.hmacAlgorithm;
+    if (payload.hmacEncoding !== undefined) route.hmacEncoding = payload.hmacEncoding;
+    if (payload.hmacPrefix !== undefined) route.hmacPrefix = payload.hmacPrefix;
 
     route.updatedAt = new Date().toISOString();
 
@@ -212,6 +227,13 @@ class RouteStore {
       this.routes.clear();
       this.pathIndex.clear();
       for (const route of data.routes) {
+        // Backfill HMAC defaults for routes saved before HMAC support was added
+        if (route.hmacSecret === undefined) route.hmacSecret = null;
+        if (!route.hmacHeader) route.hmacHeader = 'x-hub-signature-256';
+        if (!route.hmacAlgorithm) route.hmacAlgorithm = 'sha256';
+        if (!route.hmacEncoding) route.hmacEncoding = 'hex';
+        if (route.hmacPrefix === undefined) route.hmacPrefix = 'sha256=';
+
         this.routes.set(route.id, route);
         this.pathIndex.set(route.path, route);
       }

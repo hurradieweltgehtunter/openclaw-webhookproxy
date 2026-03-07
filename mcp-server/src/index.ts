@@ -172,13 +172,45 @@ server.registerTool(
         .array(z.enum(["GET", "POST", "PUT", "PATCH", "DELETE"]))
         .optional()
         .describe('Allowed HTTP methods (defaults to ["POST"])'),
+      hmacSecret: z
+        .string()
+        .nullable()
+        .optional()
+        .describe(
+          "HMAC shared secret for webhook signature verification. Set to enable signature checking on incoming webhooks. Set to null to disable."
+        ),
+      hmacHeader: z
+        .string()
+        .optional()
+        .describe(
+          'Request header containing the HMAC signature (default: "x-hub-signature-256"). Common values: "x-hub-signature-256" (GitHub), "x-linear-signature" (Linear), "x-slack-signature" (Slack).'
+        ),
+      hmacAlgorithm: z
+        .enum(["sha256", "sha1"])
+        .optional()
+        .describe('HMAC hash algorithm (default: "sha256")'),
+      hmacEncoding: z
+        .enum(["hex", "base64"])
+        .optional()
+        .describe('Signature encoding (default: "hex")'),
+      hmacPrefix: z
+        .string()
+        .optional()
+        .describe(
+          'Prefix to strip from the signature header value before comparison (default: "sha256="). Examples: "sha256=" (GitHub), "v0=" (Slack), "" (Linear, no prefix).'
+        ),
     },
   },
-  async ({ name, path, targetUrl, description, methods }) => {
+  async ({ name, path, targetUrl, description, methods, hmacSecret, hmacHeader, hmacAlgorithm, hmacEncoding, hmacPrefix }) => {
     try {
       const body: Record<string, unknown> = { name, path, targetUrl };
       if (description !== undefined) body.description = description;
       if (methods !== undefined) body.methods = methods;
+      if (hmacSecret !== undefined) body.hmacSecret = hmacSecret;
+      if (hmacHeader !== undefined) body.hmacHeader = hmacHeader;
+      if (hmacAlgorithm !== undefined) body.hmacAlgorithm = hmacAlgorithm;
+      if (hmacEncoding !== undefined) body.hmacEncoding = hmacEncoding;
+      if (hmacPrefix !== undefined) body.hmacPrefix = hmacPrefix;
 
       const { status, data } = await apiRequest("POST", "/api/routes", body);
       return formatResult(status, data);
@@ -220,9 +252,36 @@ server.registerTool(
         .boolean()
         .optional()
         .describe("Enable or disable the route"),
+      hmacSecret: z
+        .string()
+        .nullable()
+        .optional()
+        .describe(
+          "HMAC shared secret. Set a string to enable signature verification, null to disable."
+        ),
+      hmacHeader: z
+        .string()
+        .optional()
+        .describe(
+          'Request header containing the HMAC signature (e.g., "x-hub-signature-256", "x-linear-signature")'
+        ),
+      hmacAlgorithm: z
+        .enum(["sha256", "sha1"])
+        .optional()
+        .describe("HMAC hash algorithm"),
+      hmacEncoding: z
+        .enum(["hex", "base64"])
+        .optional()
+        .describe("Signature encoding"),
+      hmacPrefix: z
+        .string()
+        .optional()
+        .describe(
+          'Prefix to strip from the signature header value (e.g., "sha256=", "v0=", "")'
+        ),
     },
   },
-  async ({ id, name, path, targetUrl, description, methods, active }) => {
+  async ({ id, name, path, targetUrl, description, methods, active, hmacSecret, hmacHeader, hmacAlgorithm, hmacEncoding, hmacPrefix }) => {
     try {
       const body: Record<string, unknown> = {};
       if (name !== undefined) body.name = name;
@@ -231,6 +290,11 @@ server.registerTool(
       if (description !== undefined) body.description = description;
       if (methods !== undefined) body.methods = methods;
       if (active !== undefined) body.active = active;
+      if (hmacSecret !== undefined) body.hmacSecret = hmacSecret;
+      if (hmacHeader !== undefined) body.hmacHeader = hmacHeader;
+      if (hmacAlgorithm !== undefined) body.hmacAlgorithm = hmacAlgorithm;
+      if (hmacEncoding !== undefined) body.hmacEncoding = hmacEncoding;
+      if (hmacPrefix !== undefined) body.hmacPrefix = hmacPrefix;
 
       const { status, data } = await apiRequest(
         "PUT",
