@@ -67,6 +67,14 @@ export const config = {
   allowedManagementHosts: process.env.ALLOWED_MANAGEMENT_HOSTS
     ? process.env.ALLOWED_MANAGEMENT_HOSTS.split(',').map((h) => h.trim()).filter(Boolean)
     : null,
+
+  /** Optional: internal hostnames allowed as targetUrl destinations.
+   * Bypasses HTTPS and private domain SSRF checks for these hosts.
+   * Comma-separated list of hostnames (e.g., "openclaw.railway.internal").
+   * Only used for Railway internal networking where HTTPS is not available. */
+  allowedInternalTargets: process.env.ALLOWED_INTERNAL_TARGETS
+    ? process.env.ALLOWED_INTERNAL_TARGETS.split(',').map((h) => h.trim().toLowerCase()).filter(Boolean)
+    : [],
 };
 
 /**

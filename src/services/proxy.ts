@@ -5,6 +5,13 @@ import { config } from '../config';
 import { validateResolvedIP } from '../middleware/validation';
 import type { WebhookRoute } from '../types';
 
+/**
+ * Checks if a hostname is in the allowed internal targets list.
+ */
+function isAllowedInternalTarget(hostname: string): boolean {
+  return config.allowedInternalTargets.includes(hostname.toLowerCase());
+}
+
 /** Max upstream response body size (10 MB) to prevent OOM from malicious upstreams */
 const MAX_RESPONSE_BODY_SIZE = 10 * 1024 * 1024;
 
@@ -97,9 +104,9 @@ export async function forwardWebhook(req: Request, route: WebhookRoute): Promise
   const targetUrl = new URL(route.targetUrl);
   const hostname = targetUrl.hostname.replace(/^\[|\]$/g, '');
 
-  // Only resolve DNS for domain names, not IP literals (those were validated at creation)
+  // Skip DNS rebinding check for allowed internal targets (Railway internal network)
   const isIPLiteral = net.isIPv4(hostname) || net.isIPv6(hostname);
-  if (!isIPLiteral) {
+  if (!isIPLiteral && !isAllowedInternalTarget(hostname)) {
     try {
       await validateDNSResolution(hostname);
     } catch (err) {
