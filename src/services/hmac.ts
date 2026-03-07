@@ -8,6 +8,9 @@ const HEX_REGEX = /^[0-9a-fA-F]+$/;
 /** Regex for validating base64-encoded signatures */
 const BASE64_REGEX = /^[A-Za-z0-9+/=]+$/;
 
+/** Regex for validating decimal integer strings */
+const DECIMAL_INT_REGEX = /^\d+$/;
+
 /** Maximum age of a webhook timestamp before rejection (5 minutes) */
 const MAX_TIMESTAMP_AGE_SECONDS = 300;
 
@@ -54,23 +57,41 @@ function isValidSignatureFormat(signature: string, encoding: HmacEncoding): bool
  * Validates that a timestamp is within the acceptable window.
  * Rejects timestamps older than MAX_TIMESTAMP_AGE_SECONDS to prevent replay attacks.
  *
- * @param timestamp - Unix timestamp in seconds
+ * @param timestampStr - Raw timestamp string from header
  * @returns Error message if invalid, null if valid
  */
-function validateTimestamp(timestamp: number): string | null {
+function validateTimestamp(timestampStr: string): string | null {
+  if (!DECIMAL_INT_REGEX.test(timestampStr)) {
+    return 'Timestamp must be a decimal integer';
+  }
+  const timestamp = parseInt(timestampStr, 10);
   if (!Number.isFinite(timestamp) || timestamp <= 0) {
-    return 'Invalid timestamp';
+    return 'Invalid timestamp value';
   }
   const now = Math.floor(Date.now() / 1000);
   const age = now - timestamp;
   if (age > MAX_TIMESTAMP_AGE_SECONDS) {
+    console.warn(`[HMAC] Timestamp too old: ${age}s > ${MAX_TIMESTAMP_AGE_SECONDS}s (server: ${now}, webhook: ${timestamp})`);
     return `Timestamp too old (${age}s > ${MAX_TIMESTAMP_AGE_SECONDS}s)`;
   }
   if (age < -60) {
-    // Allow 60s clock skew into the future
+    console.warn(`[HMAC] Timestamp in future: ${-age}s (server: ${now}, webhook: ${timestamp})`);
     return 'Timestamp is in the future';
   }
   return null;
+}
+
+/**
+ * Performs constant-time comparison of a provided signature against an expected value.
+ * Uses crypto.timingSafeEqual. The length check is unavoidable (timingSafeEqual requires
+ * equal-length buffers), but the HMAC is always computed before reaching this point,
+ * so the overall timing is dominated by the HMAC computation.
+ */
+function safeCompare(signature: string, expected: string): boolean {
+  const sigBuf = Buffer.from(signature, 'utf-8');
+  const expBuf = Buffer.from(expected, 'utf-8');
+  if (sigBuf.length !== expBuf.length) return false;
+  return crypto.timingSafeEqual(sigBuf, expBuf);
 }
 
 /**
@@ -124,7 +145,10 @@ function handleStripeMode(
   let signature: string | undefined;
 
   for (const part of parts) {
-    const [key, value] = part.split('=', 2);
+    const eqIdx = part.indexOf('=');
+    if (eqIdx === -1) continue;
+    const key = part.slice(0, eqIdx);
+    const value = part.slice(eqIdx + 1);
     if (key === 't') timestamp = value;
     if (key === 'v1') signature = value;
   }
@@ -133,10 +157,9 @@ function handleStripeMode(
     return { valid: false, error: 'Invalid Stripe signature header format' };
   }
 
-  // Validate timestamp for replay protection
-  const tsError = validateTimestamp(parseInt(timestamp, 10));
+  const tsError = validateTimestamp(timestamp);
   if (tsError) {
-    return { valid: false, error: `Stripe ${tsError}` };
+    return { valid: false, error: `Stripe: ${tsError}` };
   }
 
   // Construct the signed payload: "{timestamp}.{body}"
@@ -145,7 +168,7 @@ function handleStripeMode(
     rawBody,
   ]);
 
-  return { payload, signature, encoding: 'hex' };
+  return { payload, signature: signature.trim(), encoding: 'hex' };
 }
 
 /**
@@ -171,21 +194,24 @@ function handleSlackMode(
     return { valid: false, error: 'Missing x-slack-request-timestamp header' };
   }
 
-  const timestamp = parseInt(timestampHeader, 10);
-  const tsError = validateTimestamp(timestamp);
+  const trimmedTimestamp = timestampHeader.trim();
+  const tsError = validateTimestamp(trimmedTimestamp);
   if (tsError) {
-    return { valid: false, error: `Slack ${tsError}` };
+    return { valid: false, error: `Slack: ${tsError}` };
   }
 
   // Strip "v0=" prefix
   if (!headerValue.startsWith('v0=')) {
     return { valid: false, error: 'Slack signature missing v0= prefix' };
   }
-  const signature = headerValue.slice(3);
+  const signature = headerValue.slice(3).trim();
+  if (signature.length === 0) {
+    return { valid: false, error: 'Slack signature value is empty' };
+  }
 
   // Construct the signed payload: "v0:{timestamp}:{body}"
   const payload = Buffer.concat([
-    Buffer.from(`v0:${timestampHeader}:`, 'utf-8'),
+    Buffer.from(`v0:${trimmedTimestamp}:`, 'utf-8'),
     rawBody,
   ]);
 
@@ -198,13 +224,13 @@ function handleSlackMode(
  *
  * Headers: webhook-signature: v1,<base64>, webhook-id: <msg_id>, webhook-timestamp: <unix>
  * Payload: "{msg_id}.{timestamp}.{body}"
- * Signature: parsed from "v1,<base64>" format
+ * Signature: parsed from "v1,<base64>" format (may contain multiple signatures for key rotation)
  */
 function handleSvixMode(
   req: Request,
   route: WebhookRoute,
   rawBody: Buffer
-): { payload: Buffer; signature: string; encoding: HmacEncoding } | HmacVerificationResult {
+): { payload: Buffer; signatures: string[]; encoding: HmacEncoding } | HmacVerificationResult {
   const headerValue = req.headers[route.hmacHeader];
   if (!headerValue || typeof headerValue !== 'string') {
     return { valid: false, error: `Missing signature header: ${route.hmacHeader}` };
@@ -222,35 +248,35 @@ function handleSvixMode(
     return { valid: false, error: 'Missing webhook-timestamp header' };
   }
 
-  const timestamp = parseInt(timestampHeader, 10);
-  const tsError = validateTimestamp(timestamp);
+  const trimmedTimestamp = timestampHeader.trim();
+  const tsError = validateTimestamp(trimmedTimestamp);
   if (tsError) {
-    return { valid: false, error: `Svix ${tsError}` };
+    return { valid: false, error: `Svix: ${tsError}` };
   }
 
-  // Parse signature: may contain multiple signatures "v1,<base64> v1,<base64>"
-  // Try each v1 signature until one matches
-  const signatures = headerValue.split(' ');
-  let v1Signature: string | undefined;
-  for (const sig of signatures) {
+  // Parse all v1 signatures (Svix supports multiple for key rotation)
+  const signatureParts = headerValue.trim().split(/\s+/);
+  const v1Signatures: string[] = [];
+  for (const sig of signatureParts) {
     if (sig.startsWith('v1,')) {
-      v1Signature = sig.slice(3);
-      break;
+      const value = sig.slice(3).trim();
+      if (value.length > 0) {
+        v1Signatures.push(value);
+      }
     }
   }
 
-  if (!v1Signature) {
+  if (v1Signatures.length === 0) {
     return { valid: false, error: 'No v1 signature found in webhook-signature header' };
   }
 
   // Construct the signed payload: "{msg_id}.{timestamp}.{body}"
   const payload = Buffer.concat([
-    Buffer.from(`${msgId}.${timestampHeader}.`, 'utf-8'),
+    Buffer.from(`${msgId}.${trimmedTimestamp}.`, 'utf-8'),
     rawBody,
   ]);
 
-  // Svix uses base64 encoding and the secret is base64-encoded with "whsec_" prefix
-  return { payload, signature: v1Signature, encoding: 'base64' };
+  return { payload, signatures: v1Signatures, encoding: 'base64' };
 }
 
 /**
@@ -269,6 +295,7 @@ function handleSvixMode(
  *   route discovery via early-vs-late rejection)
  * - Validates signature encoding format before comparison
  * - Rejects stale timestamps for stripe/slack/svix modes (replay protection)
+ * - Svix mode tries all v1 signatures for key rotation support
  * - Never exposes internal error details to the client
  *
  * @param req - The incoming Express request
@@ -282,51 +309,60 @@ export function verifyHmacSignature(req: Request, route: WebhookRoute): HmacVeri
   }
 
   // Extract raw body bytes for HMAC computation.
+  // An empty Buffer is valid (webhooks with empty payloads).
   const rawBody = getRawBody(req);
-  if (!rawBody) {
+  if (rawBody === null) {
     return { valid: false, error: 'Unable to read request body for HMAC verification' };
   }
 
   // Determine the secret to use.
   // Svix secrets may be base64-encoded with "whsec_" prefix.
   let secret: string | Buffer = route.hmacSecret;
-  if (route.hmacPayloadMode === 'svix' && secret.startsWith('whsec_')) {
-    secret = Buffer.from(secret.slice(6), 'base64');
+  if (route.hmacPayloadMode === 'svix' && typeof secret === 'string' && secret.startsWith('whsec_')) {
+    const base64Part = secret.slice(6);
+    if (!BASE64_REGEX.test(base64Part) || base64Part.length === 0) {
+      return { valid: false, error: 'Invalid base64-encoded Svix secret (whsec_ prefix)' };
+    }
+    const decoded = Buffer.from(base64Part, 'base64');
+    if (decoded.length === 0) {
+      return { valid: false, error: 'Decoded Svix secret is empty' };
+    }
+    secret = decoded;
   }
 
   // Dispatch to mode-specific handler to extract signature and construct payload
-  let result:
-    | { payload: Buffer; signature: string; encoding: HmacEncoding }
-    | HmacVerificationResult;
-
   switch (route.hmacPayloadMode) {
-    case 'stripe':
-      result = handleStripeMode(req, route, rawBody);
-      break;
-    case 'slack':
-      result = handleSlackMode(req, route, rawBody);
-      break;
     case 'svix':
-      result = handleSvixMode(req, route, rawBody);
-      break;
+      return verifySvixMode(req, route, rawBody, secret);
+    case 'stripe':
+      return verifyStandardMode(handleStripeMode(req, route, rawBody), route, rawBody, secret);
+    case 'slack':
+      return verifyStandardMode(handleSlackMode(req, route, rawBody), route, rawBody, secret);
     case 'raw':
     default:
-      result = handleRawMode(req, route, rawBody);
-      break;
+      return verifyStandardMode(handleRawMode(req, route, rawBody), route, rawBody, secret);
   }
+}
 
-  // If the handler returned an error result, return it directly
-  if ('valid' in result) {
-    // Still compute HMAC to prevent timing-based detection of missing headers
-    const dummyHmac = crypto.createHmac(route.hmacAlgorithm, secret);
+/**
+ * Verifies a standard (single-signature) HMAC mode: raw, stripe, slack.
+ */
+function verifyStandardMode(
+  handlerResult: { payload: Buffer; signature: string; encoding: HmacEncoding } | HmacVerificationResult,
+  route: WebhookRoute,
+  rawBody: Buffer,
+  secret: string | Buffer
+): HmacVerificationResult {
+  // If the handler returned an error, still compute HMAC to prevent timing leaks
+  if ('valid' in handlerResult) {
+    const dummyHmac = crypto.createHmac(route.hmacAlgorithm, Buffer.alloc(32));
     dummyHmac.update(rawBody);
     dummyHmac.digest();
-    return result;
+    return handlerResult;
   }
 
-  const { payload, signature, encoding } = result;
+  const { payload, signature, encoding } = handlerResult;
 
-  // Validate that the signature contains only valid characters for the encoding
   if (!isValidSignatureFormat(signature, encoding)) {
     return { valid: false, error: `Signature contains invalid characters for ${encoding} encoding` };
   }
@@ -336,20 +372,46 @@ export function verifyHmacSignature(req: Request, route: WebhookRoute): HmacVeri
   hmac.update(payload);
   const expected = hmac.digest(encoding);
 
-  // Constant-time comparison using timingSafeEqual to prevent timing attacks.
-  // Both values are encoding-format strings (hex or base64), compared as UTF-8 byte
-  // representations. This is correct because we're comparing the *string encoding*,
-  // not the raw binary — both sides produce strings via the same digest/encoding path.
-  const signatureBuffer = Buffer.from(signature, 'utf-8');
-  const expectedBuffer = Buffer.from(expected, 'utf-8');
+  if (safeCompare(signature, expected)) {
+    return { valid: true };
+  }
+  return { valid: false, error: 'Invalid signature' };
+}
 
-  if (signatureBuffer.length !== expectedBuffer.length) {
-    return { valid: false, error: 'Invalid signature' };
+/**
+ * Verifies Svix mode with support for multiple v1 signatures (key rotation).
+ * Tries all provided v1 signatures against the computed HMAC.
+ */
+function verifySvixMode(
+  req: Request,
+  route: WebhookRoute,
+  rawBody: Buffer,
+  secret: string | Buffer
+): HmacVerificationResult {
+  const handlerResult = handleSvixMode(req, route, rawBody);
+
+  // If the handler returned an error, still compute HMAC to prevent timing leaks
+  if ('valid' in handlerResult) {
+    const dummyHmac = crypto.createHmac(route.hmacAlgorithm, Buffer.alloc(32));
+    dummyHmac.update(rawBody);
+    dummyHmac.digest();
+    return handlerResult;
   }
 
-  if (!crypto.timingSafeEqual(signatureBuffer, expectedBuffer)) {
-    return { valid: false, error: 'Invalid signature' };
+  const { payload, signatures, encoding } = handlerResult;
+
+  // Compute expected HMAC once
+  const hmac = crypto.createHmac(route.hmacAlgorithm, secret);
+  hmac.update(payload);
+  const expected = hmac.digest(encoding);
+
+  // Try all v1 signatures (Svix supports multiple for key rotation)
+  for (const signature of signatures) {
+    if (!isValidSignatureFormat(signature, encoding)) continue;
+    if (safeCompare(signature, expected)) {
+      return { valid: true };
+    }
   }
 
-  return { valid: true };
+  return { valid: false, error: 'Invalid signature' };
 }
