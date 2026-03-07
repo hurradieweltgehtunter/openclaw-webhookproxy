@@ -10,9 +10,10 @@ export type HmacEncoding = 'hex' | 'base64';
  * - "raw": HMAC over the raw request body (GitHub, Linear)
  * - "stripe": HMAC over "{timestamp}.{body}" with structured header parsing (Stripe)
  * - "slack": HMAC over "v0:{timestamp}:{body}" (Slack)
- * - "svix": HMAC over "{msg_id}.{timestamp}.{body}" (ElevenLabs, Svix-powered providers)
+ * - "svix": HMAC over "{msg_id}.{timestamp}.{body}" (Svix-powered providers)
+ * - "elevenlabs": HMAC over "{timestamp}.{body}" with "t=<ts>,v0=<hex>" header (ElevenLabs)
  */
-export type HmacPayloadMode = 'raw' | 'stripe' | 'slack' | 'svix';
+export type HmacPayloadMode = 'raw' | 'stripe' | 'slack' | 'svix' | 'elevenlabs';
 
 /**
  * Webhook route definition.

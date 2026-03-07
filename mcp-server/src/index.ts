@@ -204,10 +204,10 @@ server.registerTool(
           'Prefix to strip from the signature header value before comparison (default: "sha256="). Only used in "raw" mode. Examples: "sha256=" (GitHub), "" (Linear, no prefix). Ignored by stripe/slack/svix modes which parse their own header format.'
         ),
       hmacPayloadMode: z
-        .enum(["raw", "stripe", "slack", "svix"])
+        .enum(["raw", "stripe", "slack", "svix", "elevenlabs"])
         .optional()
         .describe(
-          'Payload construction mode (default: "raw"). Determines how the signed payload is built: "raw" = HMAC over raw body (GitHub, Linear); "stripe" = parses t=,v1= from stripe-signature header, HMAC over "{timestamp}.{body}"; "slack" = reads x-slack-request-timestamp, HMAC over "v0:{timestamp}:{body}"; "svix" = reads webhook-id + webhook-timestamp, HMAC over "{msg_id}.{timestamp}.{body}" (ElevenLabs). Stripe/slack/svix modes include replay protection (5-min timestamp window).'
+          'Payload construction mode (default: "raw"). "raw" = HMAC over raw body (GitHub, Linear); "stripe" = parses t=,v1= header, HMAC over "{timestamp}.{body}"; "elevenlabs" = parses t=,v0= from elevenlabs-signature header, HMAC over "{timestamp}.{body}"; "slack" = reads x-slack-request-timestamp, HMAC over "v0:{timestamp}:{body}"; "svix" = reads webhook-id + webhook-timestamp, HMAC over "{msg_id}.{timestamp}.{body}". Stripe/elevenlabs/slack/svix modes include replay protection (5-min timestamp window).'
         ),
     },
   },
@@ -295,10 +295,10 @@ server.registerTool(
           'Prefix to strip from signature header (only used in "raw" mode). Examples: "sha256=" (GitHub), "" (Linear). Ignored by stripe/slack/svix modes.'
         ),
       hmacPayloadMode: z
-        .enum(["raw", "stripe", "slack", "svix"])
+        .enum(["raw", "stripe", "slack", "svix", "elevenlabs"])
         .optional()
         .describe(
-          'Payload construction mode. "raw" = body only (GitHub, Linear); "stripe" = timestamp.body; "slack" = v0:timestamp:body; "svix" = msg_id.timestamp.body. Stripe/slack/svix include replay protection.'
+          'Payload construction mode. "raw" = body only (GitHub, Linear); "stripe" = t=,v1= timestamp.body; "elevenlabs" = t=,v0= timestamp.body; "slack" = v0:timestamp:body; "svix" = msg_id.timestamp.body. Stripe/elevenlabs/slack/svix include replay protection.'
         ),
     },
   },

@@ -133,6 +133,12 @@ Content-Type: application/json
 | `targetUrl` | Yes | — | OpenClaw target URL (must be HTTPS unless host is in `ALLOWED_INTERNAL_TARGETS`) |
 | `description` | No | `""` | Description |
 | `methods` | No | `["POST"]` | Allowed HTTP methods |
+| `hmacSecret` | No | `null` | HMAC shared secret for signature verification. `null` = no verification. |
+| `hmacHeader` | No | `"x-hub-signature-256"` | Request header containing the signature (lowercase) |
+| `hmacAlgorithm` | No | `"sha256"` | Hash algorithm (`sha256` or `sha1`) |
+| `hmacEncoding` | No | `"hex"` | Signature encoding (`hex` or `base64`) |
+| `hmacPrefix` | No | `"sha256="` | Prefix to strip before comparison (only used in `raw` mode) |
+| `hmacPayloadMode` | No | `"raw"` | Payload construction mode (see HMAC section below) |
 
 #### Get Route
 
@@ -197,6 +203,56 @@ Example `routes.json`:
   ]
 }
 ```
+
+## HMAC Webhook Signature Verification
+
+Each route can optionally verify incoming webhook signatures via HMAC. Set `hmacSecret` to enable verification — requests with invalid or missing signatures are rejected with `401`.
+
+### Payload Modes
+
+Different webhook providers sign payloads differently. The `hmacPayloadMode` field controls how the signed payload is constructed:
+
+| Mode | Provider | Header Format | Signed Payload | Encoding |
+|---|---|---|---|---|
+| `raw` | GitHub, Linear | `<prefix><signature>` | Raw body | `hex` |
+| `stripe` | Stripe | `t=<ts>,v1=<hex>` | `{timestamp}.{body}` | `hex` |
+| `elevenlabs` | ElevenLabs | `t=<ts>,v0=<hex>` | `{timestamp}.{body}` | `hex` |
+| `slack` | Slack | `v0=<hex>` + separate timestamp header | `v0:{timestamp}:{body}` | `hex` |
+| `svix` | Svix-powered providers | `v1,<base64>` + separate id/timestamp headers | `{msg_id}.{timestamp}.{body}` | `base64` |
+
+### Provider Quick-Reference
+
+**GitHub** (raw mode):
+```json
+{ "hmacSecret": "<secret>", "hmacHeader": "x-hub-signature-256", "hmacPrefix": "sha256=", "hmacPayloadMode": "raw" }
+```
+
+**Linear** (raw mode):
+```json
+{ "hmacSecret": "<secret>", "hmacHeader": "x-linear-signature", "hmacPrefix": "", "hmacPayloadMode": "raw" }
+```
+
+**Stripe**:
+```json
+{ "hmacSecret": "<whsec_...>", "hmacHeader": "stripe-signature", "hmacPayloadMode": "stripe" }
+```
+
+**ElevenLabs**:
+```json
+{ "hmacSecret": "<secret>", "hmacHeader": "elevenlabs-signature", "hmacPayloadMode": "elevenlabs" }
+```
+
+**Slack**:
+```json
+{ "hmacSecret": "<signing_secret>", "hmacHeader": "x-slack-signature", "hmacPayloadMode": "slack" }
+```
+
+### Security Properties
+
+- **Constant-time comparison** via `crypto.timingSafeEqual` (prevents timing attacks)
+- **Replay protection** for `stripe`, `elevenlabs`, `slack`, and `svix` modes (5-minute timestamp window)
+- **Timing-leak resistance**: HMAC is always computed even when the header is missing/invalid
+- **Secret redaction**: API responses never return the secret, only `hmacSecretSet: true/false`
 
 ## Security
 

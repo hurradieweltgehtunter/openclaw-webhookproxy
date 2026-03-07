@@ -22,7 +22,7 @@ const ALLOWED_HMAC_ALGORITHMS = new Set(['sha256', 'sha1']);
 const ALLOWED_HMAC_ENCODINGS = new Set(['hex', 'base64']);
 
 /** Valid HMAC payload modes */
-const ALLOWED_HMAC_PAYLOAD_MODES = new Set(['raw', 'stripe', 'slack', 'svix']);
+const ALLOWED_HMAC_PAYLOAD_MODES = new Set(['raw', 'stripe', 'slack', 'svix', 'elevenlabs']);
 
 /**
  * Reserved HTTP header names that must not be used as HMAC signature headers.
@@ -381,7 +381,7 @@ function validateHmacFields(body: Record<string, unknown>): string[] {
   const mode = body.hmacPayloadMode as string | undefined;
   const algo = body.hmacAlgorithm as string | undefined;
   const enc = body.hmacEncoding as string | undefined;
-  if (mode === 'stripe' || mode === 'slack') {
+  if (mode === 'stripe' || mode === 'slack' || mode === 'elevenlabs') {
     if (algo && algo !== 'sha256') {
       errors.push(`hmacAlgorithm "${algo}" is not compatible with "${mode}" mode (must be "sha256")`);
     }

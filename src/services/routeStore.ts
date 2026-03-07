@@ -11,7 +11,7 @@ const ROUTES_FILE_VERSION = 1;
 /** Valid values for HMAC fields — used to sanitize routes loaded from disk */
 const VALID_HMAC_ALGORITHMS = new Set(['sha256', 'sha1']);
 const VALID_HMAC_ENCODINGS = new Set(['hex', 'base64']);
-const VALID_HMAC_PAYLOAD_MODES = new Set(['raw', 'stripe', 'slack', 'svix']);
+const VALID_HMAC_PAYLOAD_MODES = new Set(['raw', 'stripe', 'slack', 'svix', 'elevenlabs']);
 
 /**
  * Persistent route store backed by a JSON file.
