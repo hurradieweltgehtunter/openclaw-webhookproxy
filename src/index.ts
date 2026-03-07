@@ -39,8 +39,20 @@ async function main(): Promise<void> {
       (_req as express.Request & { rawBody?: Buffer }).rawBody = buf;
     },
   }));
-  app.use(express.urlencoded({ extended: false, limit: config.maxBodySize }));
-  app.use(express.text({ type: 'text/*', limit: config.maxBodySize }));
+  app.use(express.urlencoded({
+    extended: false,
+    limit: config.maxBodySize,
+    verify: (_req, _res, buf) => {
+      (_req as express.Request & { rawBody?: Buffer }).rawBody = buf;
+    },
+  }));
+  app.use(express.text({
+    type: 'text/*',
+    limit: config.maxBodySize,
+    verify: (_req, _res, buf) => {
+      (_req as express.Request & { rawBody?: Buffer }).rawBody = buf;
+    },
+  }));
   // Catch-all: parse any remaining content-type as raw Buffer
   app.use(express.raw({ type: () => true, limit: config.maxBodySize }));
 

@@ -11,6 +11,38 @@ const MAX_NAME_LENGTH = 128;
 const MAX_DESCRIPTION_LENGTH = 512;
 const MAX_PATH_LENGTH = 128;
 const MAX_URL_LENGTH = 2048;
+const MAX_HMAC_SECRET_LENGTH = 512;
+const MAX_HMAC_HEADER_LENGTH = 128;
+const MAX_HMAC_PREFIX_LENGTH = 64;
+
+/** Valid HMAC algorithms */
+const ALLOWED_HMAC_ALGORITHMS = new Set(['sha256', 'sha1']);
+
+/** Valid HMAC encodings */
+const ALLOWED_HMAC_ENCODINGS = new Set(['hex', 'base64']);
+
+/** Valid HMAC payload modes */
+const ALLOWED_HMAC_PAYLOAD_MODES = new Set(['raw', 'stripe', 'slack', 'svix']);
+
+/**
+ * Reserved HTTP header names that must not be used as HMAC signature headers.
+ * These are hop-by-hop or structurally significant headers that would conflict
+ * with HTTP semantics or cause security issues if treated as signature sources.
+ */
+const RESERVED_HMAC_HEADERS = new Set([
+  'host',
+  'content-length',
+  'content-type',
+  'transfer-encoding',
+  'connection',
+  'upgrade',
+  'authorization',
+  'cookie',
+  'set-cookie',
+  'proxy-authorization',
+  'te',
+  'trailer',
+]);
 
 /** Path segment regex: alphanumeric, hyphens, underscores, slashes */
 const PATH_REGEX = /^[a-zA-Z0-9\-_/]+$/;
@@ -287,6 +319,89 @@ function hasControlChars(value: string): boolean {
 }
 
 /**
+ * Validates HMAC configuration fields from the request body.
+ * Returns an array of error messages (empty if valid).
+ */
+function validateHmacFields(body: Record<string, unknown>): string[] {
+  const errors: string[] = [];
+  const { hmacSecret, hmacHeader, hmacAlgorithm, hmacEncoding, hmacPrefix } = body;
+
+  if (hmacSecret !== undefined && hmacSecret !== null) {
+    if (typeof hmacSecret !== 'string') {
+      errors.push('hmacSecret must be a string or null');
+    } else if (hmacSecret.length === 0) {
+      errors.push('hmacSecret must not be empty (use null to disable)');
+    } else if (hmacSecret.length > MAX_HMAC_SECRET_LENGTH) {
+      errors.push(`hmacSecret must be at most ${MAX_HMAC_SECRET_LENGTH} characters`);
+    } else if (hasControlChars(hmacSecret)) {
+      errors.push('hmacSecret must not contain control characters');
+    }
+  }
+
+  if (hmacHeader !== undefined) {
+    if (typeof hmacHeader !== 'string' || hmacHeader.trim().length === 0) {
+      errors.push('hmacHeader must be a non-empty string');
+    } else if (hmacHeader.length > MAX_HMAC_HEADER_LENGTH) {
+      errors.push(`hmacHeader must be at most ${MAX_HMAC_HEADER_LENGTH} characters`);
+    } else if (!/^[a-zA-Z0-9\-]+$/.test(hmacHeader)) {
+      errors.push('hmacHeader must only contain alphanumeric characters and hyphens');
+    } else if (RESERVED_HMAC_HEADERS.has(hmacHeader.toLowerCase())) {
+      errors.push(`hmacHeader "${hmacHeader}" is a reserved HTTP header and cannot be used as a signature header`);
+    }
+  }
+
+  if (hmacAlgorithm !== undefined) {
+    if (typeof hmacAlgorithm !== 'string' || !ALLOWED_HMAC_ALGORITHMS.has(hmacAlgorithm)) {
+      errors.push(`hmacAlgorithm must be one of: ${Array.from(ALLOWED_HMAC_ALGORITHMS).join(', ')}`);
+    }
+  }
+
+  if (hmacEncoding !== undefined) {
+    if (typeof hmacEncoding !== 'string' || !ALLOWED_HMAC_ENCODINGS.has(hmacEncoding)) {
+      errors.push(`hmacEncoding must be one of: ${Array.from(ALLOWED_HMAC_ENCODINGS).join(', ')}`);
+    }
+  }
+
+  if (hmacPrefix !== undefined) {
+    if (typeof hmacPrefix !== 'string') {
+      errors.push('hmacPrefix must be a string (use "" for no prefix)');
+    } else if (hmacPrefix.length > MAX_HMAC_PREFIX_LENGTH) {
+      errors.push(`hmacPrefix must be at most ${MAX_HMAC_PREFIX_LENGTH} characters`);
+    }
+  }
+
+  if (body.hmacPayloadMode !== undefined) {
+    if (typeof body.hmacPayloadMode !== 'string' || !ALLOWED_HMAC_PAYLOAD_MODES.has(body.hmacPayloadMode)) {
+      errors.push(`hmacPayloadMode must be one of: ${Array.from(ALLOWED_HMAC_PAYLOAD_MODES).join(', ')}`);
+    }
+  }
+
+  // Warn on non-standard algorithm/encoding combinations for specific provider modes.
+  // These won't reject the request but surface warnings so the caller can correct mistakes.
+  const mode = body.hmacPayloadMode as string | undefined;
+  const algo = body.hmacAlgorithm as string | undefined;
+  const enc = body.hmacEncoding as string | undefined;
+  if (mode === 'stripe' || mode === 'slack') {
+    if (algo && algo !== 'sha256') {
+      errors.push(`hmacAlgorithm "${algo}" is not compatible with "${mode}" mode (must be "sha256")`);
+    }
+    if (enc && enc !== 'hex') {
+      errors.push(`hmacEncoding "${enc}" is not compatible with "${mode}" mode (must be "hex")`);
+    }
+  }
+  if (mode === 'svix') {
+    if (algo && algo !== 'sha256') {
+      errors.push(`hmacAlgorithm "${algo}" is not compatible with "svix" mode (must be "sha256")`);
+    }
+    if (enc && enc !== 'base64') {
+      errors.push(`hmacEncoding "${enc}" is not compatible with "svix" mode (must be "base64")`);
+    }
+  }
+
+  return errors;
+}
+
+/**
  * Sanitizes request body to only include known fields.
  * Prevents prototype pollution via __proto__, constructor, etc.
  */
@@ -355,13 +470,16 @@ export function validateCreateRoute(req: Request, res: Response, next: NextFunct
     errors.push('description must not contain control characters');
   }
 
+  // Validate HMAC fields
+  errors.push(...validateHmacFields(body));
+
   if (errors.length > 0) {
     res.status(400).json({ error: 'Validation failed', details: errors });
     return;
   }
 
   // Sanitize body to prevent prototype pollution
-  req.body = sanitizeBody(body, ['name', 'path', 'targetUrl', 'methods', 'description']);
+  req.body = sanitizeBody(body, ['name', 'path', 'targetUrl', 'methods', 'description', 'hmacSecret', 'hmacHeader', 'hmacAlgorithm', 'hmacEncoding', 'hmacPrefix', 'hmacPayloadMode']);
   next();
 }
 
@@ -430,8 +548,12 @@ export function validateUpdateRoute(req: Request, res: Response, next: NextFunct
     errors.push('active must be a boolean');
   }
 
+  // Validate HMAC fields
+  errors.push(...validateHmacFields(body));
+
   // Ensure at least one field is being updated
-  const hasUpdate = [name, path, targetUrl, methods, description, active].some((v) => v !== undefined);
+  const { hmacSecret, hmacHeader, hmacAlgorithm, hmacEncoding, hmacPrefix, hmacPayloadMode } = body;
+  const hasUpdate = [name, path, targetUrl, methods, description, active, hmacSecret, hmacHeader, hmacAlgorithm, hmacEncoding, hmacPrefix, hmacPayloadMode].some((v) => v !== undefined);
   if (!hasUpdate) {
     errors.push('At least one field must be provided for update');
   }
@@ -442,6 +564,6 @@ export function validateUpdateRoute(req: Request, res: Response, next: NextFunct
   }
 
   // Sanitize body to prevent prototype pollution
-  req.body = sanitizeBody(body, ['name', 'path', 'targetUrl', 'methods', 'description', 'active']);
+  req.body = sanitizeBody(body, ['name', 'path', 'targetUrl', 'methods', 'description', 'active', 'hmacSecret', 'hmacHeader', 'hmacAlgorithm', 'hmacEncoding', 'hmacPrefix', 'hmacPayloadMode']);
   next();
 }

@@ -4,6 +4,16 @@ import { apiKeyAuth } from '../middleware/auth';
 import { apiRateLimiter } from '../middleware/rateLimiter';
 import { validateCreateRoute, validateUpdateRoute } from '../middleware/validation';
 import { RouteNotFoundError, RouteConflictError } from '../errors';
+import type { WebhookRoute } from '../types';
+
+/**
+ * Redacts the hmacSecret from a route for API responses.
+ * Returns a copy with hmacSecret replaced by a boolean indicator.
+ */
+function redactRouteSecret(route: WebhookRoute): Omit<WebhookRoute, 'hmacSecret'> & { hmacSecretSet: boolean } {
+  const { hmacSecret, ...rest } = route;
+  return { ...rest, hmacSecretSet: hmacSecret !== null };
+}
 
 /** UUID v4 format regex for route ID parameter validation */
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -31,7 +41,7 @@ function validateRouteId(req: Request, res: Response): string | null {
  * List all configured webhook routes.
  */
 router.get('/routes', (_req: Request, res: Response): void => {
-  const routes = routeStore.getAll();
+  const routes = routeStore.getAll().map(redactRouteSecret);
   res.json({ count: routes.length, routes });
 });
 
@@ -48,7 +58,7 @@ router.get('/routes/:id', (req: Request, res: Response): void => {
     res.status(404).json({ error: 'Route not found' });
     return;
   }
-  res.json(route);
+  res.json(redactRouteSecret(route));
 });
 
 /**
@@ -58,7 +68,7 @@ router.get('/routes/:id', (req: Request, res: Response): void => {
 router.post('/routes', validateCreateRoute, async (req: Request, res: Response): Promise<void> => {
   try {
     const route = await routeStore.create(req.body);
-    res.status(201).json(route);
+    res.status(201).json(redactRouteSecret(route));
   } catch (err: unknown) {
     if (err instanceof RouteConflictError) {
       res.status(409).json({ error: 'A route with this path already exists' });
@@ -79,7 +89,7 @@ router.put('/routes/:id', validateUpdateRoute, async (req: Request, res: Respons
 
   try {
     const route = await routeStore.update(id, req.body);
-    res.json(route);
+    res.json(redactRouteSecret(route));
   } catch (err: unknown) {
     if (err instanceof RouteNotFoundError) {
       res.status(404).json({ error: 'Route not found' });
