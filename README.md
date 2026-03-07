@@ -50,7 +50,18 @@ External Platform (Linear, 11Labs, etc.)
 3. Set environment variables: `WEBHOOK_PROXY_API_KEY` and `OPENCLAW_HOOKS_TOKEN`
 4. Deploy
 
-### Run Locally
+### Run with Docker
+
+```bash
+cp .env.example .env
+# Fill in WEBHOOK_PROXY_API_KEY and OPENCLAW_HOOKS_TOKEN
+
+make up
+```
+
+Other make targets: `make down`, `make logs`, `make clean`.
+
+### Run Locally (without Docker)
 
 ```bash
 cp .env.example .env
