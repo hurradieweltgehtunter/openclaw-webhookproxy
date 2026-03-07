@@ -24,6 +24,26 @@ const ALLOWED_HMAC_ENCODINGS = new Set(['hex', 'base64']);
 /** Valid HMAC payload modes */
 const ALLOWED_HMAC_PAYLOAD_MODES = new Set(['raw', 'stripe', 'slack', 'svix']);
 
+/**
+ * Reserved HTTP header names that must not be used as HMAC signature headers.
+ * These are hop-by-hop or structurally significant headers that would conflict
+ * with HTTP semantics or cause security issues if treated as signature sources.
+ */
+const RESERVED_HMAC_HEADERS = new Set([
+  'host',
+  'content-length',
+  'content-type',
+  'transfer-encoding',
+  'connection',
+  'upgrade',
+  'authorization',
+  'cookie',
+  'set-cookie',
+  'proxy-authorization',
+  'te',
+  'trailer',
+]);
+
 /** Path segment regex: alphanumeric, hyphens, underscores, slashes */
 const PATH_REGEX = /^[a-zA-Z0-9\-_/]+$/;
 
@@ -325,6 +345,8 @@ function validateHmacFields(body: Record<string, unknown>): string[] {
       errors.push(`hmacHeader must be at most ${MAX_HMAC_HEADER_LENGTH} characters`);
     } else if (!/^[a-zA-Z0-9\-]+$/.test(hmacHeader)) {
       errors.push('hmacHeader must only contain alphanumeric characters and hyphens');
+    } else if (RESERVED_HMAC_HEADERS.has(hmacHeader.toLowerCase())) {
+      errors.push(`hmacHeader "${hmacHeader}" is a reserved HTTP header and cannot be used as a signature header`);
     }
   }
 
@@ -351,6 +373,28 @@ function validateHmacFields(body: Record<string, unknown>): string[] {
   if (body.hmacPayloadMode !== undefined) {
     if (typeof body.hmacPayloadMode !== 'string' || !ALLOWED_HMAC_PAYLOAD_MODES.has(body.hmacPayloadMode)) {
       errors.push(`hmacPayloadMode must be one of: ${Array.from(ALLOWED_HMAC_PAYLOAD_MODES).join(', ')}`);
+    }
+  }
+
+  // Warn on non-standard algorithm/encoding combinations for specific provider modes.
+  // These won't reject the request but surface warnings so the caller can correct mistakes.
+  const mode = body.hmacPayloadMode as string | undefined;
+  const algo = body.hmacAlgorithm as string | undefined;
+  const enc = body.hmacEncoding as string | undefined;
+  if (mode === 'stripe' || mode === 'slack') {
+    if (algo && algo !== 'sha256') {
+      errors.push(`hmacAlgorithm "${algo}" is not compatible with "${mode}" mode (must be "sha256")`);
+    }
+    if (enc && enc !== 'hex') {
+      errors.push(`hmacEncoding "${enc}" is not compatible with "${mode}" mode (must be "hex")`);
+    }
+  }
+  if (mode === 'svix') {
+    if (algo && algo !== 'sha256') {
+      errors.push(`hmacAlgorithm "${algo}" is not compatible with "svix" mode (must be "sha256")`);
+    }
+    if (enc && enc !== 'base64') {
+      errors.push(`hmacEncoding "${enc}" is not compatible with "svix" mode (must be "base64")`);
     }
   }
 

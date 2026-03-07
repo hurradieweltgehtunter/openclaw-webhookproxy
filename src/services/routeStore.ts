@@ -8,6 +8,11 @@ import type { WebhookRoute, CreateRoutePayload, UpdateRoutePayload, RoutesFile }
 
 const ROUTES_FILE_VERSION = 1;
 
+/** Valid values for HMAC fields — used to sanitize routes loaded from disk */
+const VALID_HMAC_ALGORITHMS = new Set(['sha256', 'sha1']);
+const VALID_HMAC_ENCODINGS = new Set(['hex', 'base64']);
+const VALID_HMAC_PAYLOAD_MODES = new Set(['raw', 'stripe', 'slack', 'svix']);
+
 /**
  * Persistent route store backed by a JSON file.
  * Designed for Railway volume mounts so routes survive deployments.
@@ -232,10 +237,27 @@ class RouteStore {
         // Backfill HMAC defaults for routes saved before HMAC support was added
         if (route.hmacSecret === undefined) route.hmacSecret = null;
         if (!route.hmacHeader) route.hmacHeader = 'x-hub-signature-256';
-        if (!route.hmacAlgorithm) route.hmacAlgorithm = 'sha256';
-        if (!route.hmacEncoding) route.hmacEncoding = 'hex';
         if (route.hmacPrefix === undefined) route.hmacPrefix = 'sha256=';
-        if (!route.hmacPayloadMode) route.hmacPayloadMode = 'raw';
+
+        // Validate and coerce HMAC enum fields — reject invalid values from corrupted/tampered files
+        if (!route.hmacAlgorithm || !VALID_HMAC_ALGORITHMS.has(route.hmacAlgorithm)) {
+          if (route.hmacAlgorithm) {
+            console.warn(`[RouteStore] Route "${route.name}" (${route.id}): invalid hmacAlgorithm "${route.hmacAlgorithm}", resetting to "sha256"`);
+          }
+          route.hmacAlgorithm = 'sha256';
+        }
+        if (!route.hmacEncoding || !VALID_HMAC_ENCODINGS.has(route.hmacEncoding)) {
+          if (route.hmacEncoding) {
+            console.warn(`[RouteStore] Route "${route.name}" (${route.id}): invalid hmacEncoding "${route.hmacEncoding}", resetting to "hex"`);
+          }
+          route.hmacEncoding = 'hex';
+        }
+        if (!route.hmacPayloadMode || !VALID_HMAC_PAYLOAD_MODES.has(route.hmacPayloadMode)) {
+          if (route.hmacPayloadMode) {
+            console.warn(`[RouteStore] Route "${route.name}" (${route.id}): invalid hmacPayloadMode "${route.hmacPayloadMode}", resetting to "raw"`);
+          }
+          route.hmacPayloadMode = 'raw';
+        }
 
         this.routes.set(route.id, route);
         this.pathIndex.set(route.path, route);

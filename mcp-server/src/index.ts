@@ -177,33 +177,37 @@ server.registerTool(
         .nullable()
         .optional()
         .describe(
-          "HMAC shared secret for webhook signature verification. Set to enable signature checking on incoming webhooks. Set to null to disable."
+          "HMAC shared secret for webhook signature verification. Set to enable signature checking on incoming webhooks. Set to null to disable. For Svix/ElevenLabs, use the whsec_-prefixed secret."
         ),
       hmacHeader: z
         .string()
         .optional()
         .describe(
-          'Request header containing the HMAC signature (default: "x-hub-signature-256"). Common values: "x-hub-signature-256" (GitHub), "x-linear-signature" (Linear), "x-slack-signature" (Slack).'
+          'Request header containing the HMAC signature (default: "x-hub-signature-256"). Must not be a reserved HTTP header (host, content-length, authorization, etc.). Common values: "x-hub-signature-256" (GitHub), "x-linear-signature" (Linear), "stripe-signature" (Stripe), "x-slack-signature" (Slack), "webhook-signature" (Svix/ElevenLabs).'
         ),
       hmacAlgorithm: z
         .enum(["sha256", "sha1"])
         .optional()
-        .describe('HMAC hash algorithm (default: "sha256")'),
+        .describe(
+          'HMAC hash algorithm (default: "sha256"). Note: stripe, slack, and svix modes require "sha256".'
+        ),
       hmacEncoding: z
         .enum(["hex", "base64"])
         .optional()
-        .describe('Signature encoding (default: "hex")'),
+        .describe(
+          'Signature encoding (default: "hex"). Note: stripe/slack modes require "hex", svix mode requires "base64".'
+        ),
       hmacPrefix: z
         .string()
         .optional()
         .describe(
-          'Prefix to strip from the signature header value before comparison (default: "sha256="). Examples: "sha256=" (GitHub), "v0=" (Slack), "" (Linear, no prefix). Only used in "raw" mode.'
+          'Prefix to strip from the signature header value before comparison (default: "sha256="). Only used in "raw" mode. Examples: "sha256=" (GitHub), "" (Linear, no prefix). Ignored by stripe/slack/svix modes which parse their own header format.'
         ),
       hmacPayloadMode: z
         .enum(["raw", "stripe", "slack", "svix"])
         .optional()
         .describe(
-          'Payload construction mode (default: "raw"). "raw": HMAC over body (GitHub, Linear). "stripe": Stripe structured header with timestamp. "slack": Slack v0 format with timestamp. "svix": Svix/ElevenLabs format with msg_id and timestamp.'
+          'Payload construction mode (default: "raw"). Determines how the signed payload is built: "raw" = HMAC over raw body (GitHub, Linear); "stripe" = parses t=,v1= from stripe-signature header, HMAC over "{timestamp}.{body}"; "slack" = reads x-slack-request-timestamp, HMAC over "v0:{timestamp}:{body}"; "svix" = reads webhook-id + webhook-timestamp, HMAC over "{msg_id}.{timestamp}.{body}" (ElevenLabs). Stripe/slack/svix modes include replay protection (5-min timestamp window).'
         ),
     },
   },
@@ -264,32 +268,38 @@ server.registerTool(
         .nullable()
         .optional()
         .describe(
-          "HMAC shared secret. Set a string to enable signature verification, null to disable."
+          "HMAC shared secret. Set a string to enable signature verification, null to disable. For Svix/ElevenLabs, use the whsec_-prefixed secret."
         ),
       hmacHeader: z
         .string()
         .optional()
         .describe(
-          'Request header containing the HMAC signature (e.g., "x-hub-signature-256", "x-linear-signature")'
+          'Request header containing the HMAC signature. Must not be a reserved HTTP header. Examples: "x-hub-signature-256" (GitHub), "stripe-signature" (Stripe), "x-slack-signature" (Slack), "webhook-signature" (Svix/ElevenLabs).'
         ),
       hmacAlgorithm: z
         .enum(["sha256", "sha1"])
         .optional()
-        .describe("HMAC hash algorithm"),
+        .describe(
+          'HMAC hash algorithm. Note: stripe, slack, and svix modes require "sha256".'
+        ),
       hmacEncoding: z
         .enum(["hex", "base64"])
         .optional()
-        .describe("Signature encoding"),
+        .describe(
+          'Signature encoding. Note: stripe/slack require "hex", svix requires "base64".'
+        ),
       hmacPrefix: z
         .string()
         .optional()
         .describe(
-          'Prefix to strip from the signature header value (e.g., "sha256=", "v0=", "")'
+          'Prefix to strip from signature header (only used in "raw" mode). Examples: "sha256=" (GitHub), "" (Linear). Ignored by stripe/slack/svix modes.'
         ),
       hmacPayloadMode: z
         .enum(["raw", "stripe", "slack", "svix"])
         .optional()
-        .describe('Payload construction mode: "raw", "stripe", "slack", or "svix"'),
+        .describe(
+          'Payload construction mode. "raw" = body only (GitHub, Linear); "stripe" = timestamp.body; "slack" = v0:timestamp:body; "svix" = msg_id.timestamp.body. Stripe/slack/svix include replay protection.'
+        ),
     },
   },
   async ({ id, name, path, targetUrl, description, methods, active, hmacSecret, hmacHeader, hmacAlgorithm, hmacEncoding, hmacPrefix, hmacPayloadMode }) => {
