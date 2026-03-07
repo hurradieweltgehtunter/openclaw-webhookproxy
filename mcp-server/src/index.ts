@@ -197,11 +197,17 @@ server.registerTool(
         .string()
         .optional()
         .describe(
-          'Prefix to strip from the signature header value before comparison (default: "sha256="). Examples: "sha256=" (GitHub), "v0=" (Slack), "" (Linear, no prefix).'
+          'Prefix to strip from the signature header value before comparison (default: "sha256="). Examples: "sha256=" (GitHub), "v0=" (Slack), "" (Linear, no prefix). Only used in "raw" mode.'
+        ),
+      hmacPayloadMode: z
+        .enum(["raw", "stripe", "slack", "svix"])
+        .optional()
+        .describe(
+          'Payload construction mode (default: "raw"). "raw": HMAC over body (GitHub, Linear). "stripe": Stripe structured header with timestamp. "slack": Slack v0 format with timestamp. "svix": Svix/ElevenLabs format with msg_id and timestamp.'
         ),
     },
   },
-  async ({ name, path, targetUrl, description, methods, hmacSecret, hmacHeader, hmacAlgorithm, hmacEncoding, hmacPrefix }) => {
+  async ({ name, path, targetUrl, description, methods, hmacSecret, hmacHeader, hmacAlgorithm, hmacEncoding, hmacPrefix, hmacPayloadMode }) => {
     try {
       const body: Record<string, unknown> = { name, path, targetUrl };
       if (description !== undefined) body.description = description;
@@ -211,6 +217,7 @@ server.registerTool(
       if (hmacAlgorithm !== undefined) body.hmacAlgorithm = hmacAlgorithm;
       if (hmacEncoding !== undefined) body.hmacEncoding = hmacEncoding;
       if (hmacPrefix !== undefined) body.hmacPrefix = hmacPrefix;
+      if (hmacPayloadMode !== undefined) body.hmacPayloadMode = hmacPayloadMode;
 
       const { status, data } = await apiRequest("POST", "/api/routes", body);
       return formatResult(status, data);
@@ -279,9 +286,13 @@ server.registerTool(
         .describe(
           'Prefix to strip from the signature header value (e.g., "sha256=", "v0=", "")'
         ),
+      hmacPayloadMode: z
+        .enum(["raw", "stripe", "slack", "svix"])
+        .optional()
+        .describe('Payload construction mode: "raw", "stripe", "slack", or "svix"'),
     },
   },
-  async ({ id, name, path, targetUrl, description, methods, active, hmacSecret, hmacHeader, hmacAlgorithm, hmacEncoding, hmacPrefix }) => {
+  async ({ id, name, path, targetUrl, description, methods, active, hmacSecret, hmacHeader, hmacAlgorithm, hmacEncoding, hmacPrefix, hmacPayloadMode }) => {
     try {
       const body: Record<string, unknown> = {};
       if (name !== undefined) body.name = name;
@@ -295,6 +306,7 @@ server.registerTool(
       if (hmacAlgorithm !== undefined) body.hmacAlgorithm = hmacAlgorithm;
       if (hmacEncoding !== undefined) body.hmacEncoding = hmacEncoding;
       if (hmacPrefix !== undefined) body.hmacPrefix = hmacPrefix;
+      if (hmacPayloadMode !== undefined) body.hmacPayloadMode = hmacPayloadMode;
 
       const { status, data } = await apiRequest(
         "PUT",

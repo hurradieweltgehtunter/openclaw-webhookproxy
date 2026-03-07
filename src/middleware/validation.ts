@@ -21,6 +21,9 @@ const ALLOWED_HMAC_ALGORITHMS = new Set(['sha256', 'sha1']);
 /** Valid HMAC encodings */
 const ALLOWED_HMAC_ENCODINGS = new Set(['hex', 'base64']);
 
+/** Valid HMAC payload modes */
+const ALLOWED_HMAC_PAYLOAD_MODES = new Set(['raw', 'stripe', 'slack', 'svix']);
+
 /** Path segment regex: alphanumeric, hyphens, underscores, slashes */
 const PATH_REGEX = /^[a-zA-Z0-9\-_/]+$/;
 
@@ -345,6 +348,12 @@ function validateHmacFields(body: Record<string, unknown>): string[] {
     }
   }
 
+  if (body.hmacPayloadMode !== undefined) {
+    if (typeof body.hmacPayloadMode !== 'string' || !ALLOWED_HMAC_PAYLOAD_MODES.has(body.hmacPayloadMode)) {
+      errors.push(`hmacPayloadMode must be one of: ${Array.from(ALLOWED_HMAC_PAYLOAD_MODES).join(', ')}`);
+    }
+  }
+
   return errors;
 }
 
@@ -426,7 +435,7 @@ export function validateCreateRoute(req: Request, res: Response, next: NextFunct
   }
 
   // Sanitize body to prevent prototype pollution
-  req.body = sanitizeBody(body, ['name', 'path', 'targetUrl', 'methods', 'description', 'hmacSecret', 'hmacHeader', 'hmacAlgorithm', 'hmacEncoding', 'hmacPrefix']);
+  req.body = sanitizeBody(body, ['name', 'path', 'targetUrl', 'methods', 'description', 'hmacSecret', 'hmacHeader', 'hmacAlgorithm', 'hmacEncoding', 'hmacPrefix', 'hmacPayloadMode']);
   next();
 }
 
@@ -499,8 +508,8 @@ export function validateUpdateRoute(req: Request, res: Response, next: NextFunct
   errors.push(...validateHmacFields(body));
 
   // Ensure at least one field is being updated
-  const { hmacSecret, hmacHeader, hmacAlgorithm, hmacEncoding, hmacPrefix } = body;
-  const hasUpdate = [name, path, targetUrl, methods, description, active, hmacSecret, hmacHeader, hmacAlgorithm, hmacEncoding, hmacPrefix].some((v) => v !== undefined);
+  const { hmacSecret, hmacHeader, hmacAlgorithm, hmacEncoding, hmacPrefix, hmacPayloadMode } = body;
+  const hasUpdate = [name, path, targetUrl, methods, description, active, hmacSecret, hmacHeader, hmacAlgorithm, hmacEncoding, hmacPrefix, hmacPayloadMode].some((v) => v !== undefined);
   if (!hasUpdate) {
     errors.push('At least one field must be provided for update');
   }
@@ -511,6 +520,6 @@ export function validateUpdateRoute(req: Request, res: Response, next: NextFunct
   }
 
   // Sanitize body to prevent prototype pollution
-  req.body = sanitizeBody(body, ['name', 'path', 'targetUrl', 'methods', 'description', 'active', 'hmacSecret', 'hmacHeader', 'hmacAlgorithm', 'hmacEncoding', 'hmacPrefix']);
+  req.body = sanitizeBody(body, ['name', 'path', 'targetUrl', 'methods', 'description', 'active', 'hmacSecret', 'hmacHeader', 'hmacAlgorithm', 'hmacEncoding', 'hmacPrefix', 'hmacPayloadMode']);
   next();
 }

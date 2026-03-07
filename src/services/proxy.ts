@@ -51,11 +51,15 @@ const ALLOWED_FORWARD_HEADERS = new Set([
   'x-github-delivery',
   'x-gitlab-event',
   'x-gitlab-token',
+  'stripe-signature',
   'x-stripe-signature',
   'x-twilio-signature',
   'x-slack-signature',
   'x-slack-request-timestamp',
   'x-elevenlabs-signature',
+  'webhook-id',
+  'webhook-timestamp',
+  'webhook-signature',
 ]);
 
 /**

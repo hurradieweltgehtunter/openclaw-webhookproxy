@@ -97,6 +97,7 @@ class RouteStore {
       hmacAlgorithm: payload.hmacAlgorithm || 'sha256',
       hmacEncoding: payload.hmacEncoding || 'hex',
       hmacPrefix: payload.hmacPrefix ?? 'sha256=',
+      hmacPayloadMode: payload.hmacPayloadMode || 'raw',
     };
 
     // Optimistically add to in-memory state for disk serialization
@@ -158,6 +159,7 @@ class RouteStore {
     if (payload.hmacAlgorithm !== undefined) route.hmacAlgorithm = payload.hmacAlgorithm;
     if (payload.hmacEncoding !== undefined) route.hmacEncoding = payload.hmacEncoding;
     if (payload.hmacPrefix !== undefined) route.hmacPrefix = payload.hmacPrefix;
+    if (payload.hmacPayloadMode !== undefined) route.hmacPayloadMode = payload.hmacPayloadMode;
 
     route.updatedAt = new Date().toISOString();
 
@@ -233,6 +235,7 @@ class RouteStore {
         if (!route.hmacAlgorithm) route.hmacAlgorithm = 'sha256';
         if (!route.hmacEncoding) route.hmacEncoding = 'hex';
         if (route.hmacPrefix === undefined) route.hmacPrefix = 'sha256=';
+        if (!route.hmacPayloadMode) route.hmacPayloadMode = 'raw';
 
         this.routes.set(route.id, route);
         this.pathIndex.set(route.path, route);

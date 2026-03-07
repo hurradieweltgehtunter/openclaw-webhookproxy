@@ -5,6 +5,16 @@ export type HmacAlgorithm = 'sha256' | 'sha1';
 export type HmacEncoding = 'hex' | 'base64';
 
 /**
+ * HMAC payload construction mode.
+ * Different webhook providers sign different payloads:
+ * - "raw": HMAC over the raw request body (GitHub, Linear)
+ * - "stripe": HMAC over "{timestamp}.{body}" with structured header parsing (Stripe)
+ * - "slack": HMAC over "v0:{timestamp}:{body}" (Slack)
+ * - "svix": HMAC over "{msg_id}.{timestamp}.{body}" (ElevenLabs, Svix-powered providers)
+ */
+export type HmacPayloadMode = 'raw' | 'stripe' | 'slack' | 'svix';
+
+/**
  * Webhook route definition.
  * Maps an incoming path to an OpenClaw target URL.
  */
@@ -37,6 +47,8 @@ export interface WebhookRoute {
   hmacEncoding: HmacEncoding;
   /** Prefix to strip from the header value before comparison (e.g., "sha256=", "v0=", "") */
   hmacPrefix: string;
+  /** Payload construction mode — how the signed payload is built before HMAC computation */
+  hmacPayloadMode: HmacPayloadMode;
 }
 
 /**
@@ -58,6 +70,8 @@ export interface CreateRoutePayload {
   hmacEncoding?: HmacEncoding;
   /** Prefix to strip before comparison (default: "sha256=") */
   hmacPrefix?: string;
+  /** Payload construction mode (default: "raw") */
+  hmacPayloadMode?: HmacPayloadMode;
 }
 
 /**
@@ -80,6 +94,8 @@ export interface UpdateRoutePayload {
   hmacEncoding?: HmacEncoding;
   /** Prefix to strip before comparison */
   hmacPrefix?: string;
+  /** Payload construction mode */
+  hmacPayloadMode?: HmacPayloadMode;
 }
 
 /**
