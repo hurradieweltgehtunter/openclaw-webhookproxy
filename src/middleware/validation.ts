@@ -1,0 +1,427 @@
+import type { Request, Response, NextFunction } from 'express';
+import net from 'net';
+
+/** Valid HTTP methods for webhook routes */
+const ALLOWED_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']);
+const MAX_METHODS_COUNT = 5;
+
+/** Max length for string fields */
+const MAX_NAME_LENGTH = 128;
+const MAX_DESCRIPTION_LENGTH = 512;
+const MAX_PATH_LENGTH = 128;
+const MAX_URL_LENGTH = 2048;
+
+/** Path segment regex: alphanumeric, hyphens, underscores, slashes */
+const PATH_REGEX = /^[a-zA-Z0-9\-_/]+$/;
+
+/** Control character regex for log injection prevention */
+const CONTROL_CHAR_REGEX = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/;
+
+/**
+ * Blocked hostname suffixes for SSRF protection (domain-based).
+ */
+const BLOCKED_HOSTNAME_SUFFIXES = [
+  '.internal',      // Railway internal services
+  '.local',         // mDNS local
+  '.localhost',     // localhost subdomains
+];
+
+const BLOCKED_HOSTNAMES = new Set([
+  'localhost',
+  'metadata.google.internal',
+]);
+
+/**
+ * Checks if an IPv4 address is in a private/reserved range.
+ * Covers: loopback, private (RFC 1918), link-local, multicast, broadcast, etc.
+ */
+export function isPrivateIPv4(ip: string): boolean {
+  const parts = ip.split('.').map(Number);
+  if (parts.length !== 4 || parts.some((p) => isNaN(p) || p < 0 || p > 255)) return true; // invalid = block
+
+  const [a, b] = parts;
+
+  return (
+    a === 0 ||                           // 0.0.0.0/8 (current network)
+    a === 10 ||                          // 10.0.0.0/8 (private)
+    a === 127 ||                         // 127.0.0.0/8 (loopback)
+    (a === 169 && b === 254) ||          // 169.254.0.0/16 (link-local / AWS metadata)
+    (a === 172 && b >= 16 && b <= 31) || // 172.16.0.0/12 (private)
+    (a === 192 && b === 168) ||          // 192.168.0.0/16 (private)
+    (a === 100 && b >= 64 && b <= 127) || // 100.64.0.0/10 (CGN / shared)
+    a >= 224                             // 224.0.0.0+ (multicast/reserved/broadcast)
+  );
+}
+
+/**
+ * Checks if an IPv6 address is private/reserved.
+ * Handles: loopback (::1), link-local (fe80::), unique local (fc00::/7),
+ * IPv4-mapped (::ffff:x.x.x.x), IPv4-compatible (::x.x.x.x),
+ * 6to4 (2002::/16), and Teredo (2001:0000::/32).
+ */
+export function isPrivateIPv6(ip: string): boolean {
+  // Normalize: remove brackets and convert to lowercase
+  const normalized = ip.replace(/^\[|\]$/g, '').toLowerCase();
+
+  // Loopback
+  if (normalized === '::1' || normalized === '0000:0000:0000:0000:0000:0000:0000:0001') return true;
+
+  // Unspecified
+  if (normalized === '::' || normalized === '0000:0000:0000:0000:0000:0000:0000:0000') return true;
+
+  // Link-local (fe80::/10)
+  if (normalized.startsWith('fe80:') || normalized.startsWith('fe80')) return true;
+
+  // Unique local (fc00::/7 -> fc00:: to fdff::)
+  if (normalized.startsWith('fc') || normalized.startsWith('fd')) return true;
+
+  // IPv4-mapped IPv6 (::ffff:x.x.x.x)
+  const v4MappedMatch = normalized.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
+  if (v4MappedMatch) {
+    return isPrivateIPv4(v4MappedMatch[1]);
+  }
+
+  // IPv4-mapped in hex form (::ffff:7f00:1 = 127.0.0.1)
+  const v4HexMatch = normalized.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+  if (v4HexMatch) {
+    const high = parseInt(v4HexMatch[1], 16);
+    const low = parseInt(v4HexMatch[2], 16);
+    const ipv4 = `${(high >> 8) & 0xff}.${high & 0xff}.${(low >> 8) & 0xff}.${low & 0xff}`;
+    return isPrivateIPv4(ipv4);
+  }
+
+  // IPv4-compatible (deprecated but still works): ::x.x.x.x
+  const v4CompatMatch = normalized.match(/^::(\d+\.\d+\.\d+\.\d+)$/);
+  if (v4CompatMatch) {
+    return isPrivateIPv4(v4CompatMatch[1]);
+  }
+
+  // Expanded form: 0:0:0:0:0:ffff:HHHH:HHHH or 0:0:0:0:0:0:HHHH:HHHH
+  const expanded = expandIPv6(normalized);
+  if (expanded) {
+    // Check expanded IPv4-mapped: 0000:0000:0000:0000:0000:ffff:HHHH:HHHH
+    const expandedV4MappedMatch = expanded.match(/^0000:0000:0000:0000:0000:ffff:([0-9a-f]{4}):([0-9a-f]{4})$/);
+    if (expandedV4MappedMatch) {
+      const high = parseInt(expandedV4MappedMatch[1], 16);
+      const low = parseInt(expandedV4MappedMatch[2], 16);
+      const ipv4 = `${(high >> 8) & 0xff}.${high & 0xff}.${(low >> 8) & 0xff}.${low & 0xff}`;
+      return isPrivateIPv4(ipv4);
+    }
+
+    // Check expanded IPv4-compatible: 0000:0000:0000:0000:0000:0000:HHHH:HHHH
+    const expandedV4CompatMatch = expanded.match(/^0000:0000:0000:0000:0000:0000:([0-9a-f]{4}):([0-9a-f]{4})$/);
+    if (expandedV4CompatMatch) {
+      const high = parseInt(expandedV4CompatMatch[1], 16);
+      const low = parseInt(expandedV4CompatMatch[2], 16);
+      const ipv4 = `${(high >> 8) & 0xff}.${high & 0xff}.${(low >> 8) & 0xff}.${low & 0xff}`;
+      return isPrivateIPv4(ipv4);
+    }
+
+    // 6to4 addresses (2002::/16): embeds IPv4 in bytes 3-6
+    // e.g., 2002:7f00:0001:: embeds 127.0.0.1
+    if (expanded.startsWith('2002:')) {
+      const groups = expanded.split(':');
+      const high = parseInt(groups[1], 16);
+      const low = parseInt(groups[2], 16);
+      const ipv4 = `${(high >> 8) & 0xff}.${high & 0xff}.${(low >> 8) & 0xff}.${low & 0xff}`;
+      return isPrivateIPv4(ipv4);
+    }
+
+    // Teredo addresses (2001:0000::/32): embeds IPv4 in last 32 bits (inverted)
+    // e.g., 2001:0000:...:HHHH:HHHH where IPv4 = ~last32bits
+    if (expanded.startsWith('2001:0000:')) {
+      const groups = expanded.split(':');
+      const high = parseInt(groups[6], 16) ^ 0xffff;
+      const low = parseInt(groups[7], 16) ^ 0xffff;
+      const ipv4 = `${(high >> 8) & 0xff}.${high & 0xff}.${(low >> 8) & 0xff}.${low & 0xff}`;
+      return isPrivateIPv4(ipv4);
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Expands an IPv6 address to its full 8-group form.
+ * Returns null if the address cannot be expanded.
+ */
+function expandIPv6(ip: string): string | null {
+  try {
+    // Handle :: expansion
+    let parts: string[];
+    if (ip.includes('::')) {
+      const [left, right] = ip.split('::');
+      const leftParts = left ? left.split(':') : [];
+      const rightParts = right ? right.split(':') : [];
+      const missing = 8 - leftParts.length - rightParts.length;
+      if (missing < 0) return null;
+      parts = [...leftParts, ...Array(missing).fill('0'), ...rightParts];
+    } else {
+      parts = ip.split(':');
+    }
+
+    if (parts.length !== 8) return null;
+
+    return parts.map((p) => p.padStart(4, '0')).join(':');
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Validates a resolved IP address against private/reserved ranges.
+ * Used both at route creation time and at fetch time (DNS rebinding protection).
+ *
+ * @returns Error message if the IP is private/reserved, or null if safe
+ */
+export function validateResolvedIP(ip: string): string | null {
+  const bareIP = ip.replace(/^\[|\]$/g, '');
+
+  if (net.isIPv4(bareIP)) {
+    if (isPrivateIPv4(bareIP)) {
+      return 'Resolved IP address is not allowed (private/internal addresses are blocked)';
+    }
+  } else if (net.isIPv6(bareIP)) {
+    if (isPrivateIPv6(bareIP)) {
+      return 'Resolved IP address is not allowed (private/internal addresses are blocked)';
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Validates a targetUrl for SSRF protection.
+ * Parses with URL constructor, enforces HTTPS, blocks private/internal hosts.
+ * Uses proper IP parsing to handle all encoding tricks (octal, decimal, hex, IPv6 mapped).
+ *
+ * @returns Array of error messages (empty if valid)
+ */
+function validateTargetUrl(targetUrl: string): string[] {
+  const errors: string[] = [];
+
+  let parsed: URL;
+  try {
+    parsed = new URL(targetUrl);
+  } catch {
+    errors.push('targetUrl must be a valid URL');
+    return errors;
+  }
+
+  if (parsed.protocol !== 'https:') {
+    errors.push('targetUrl must use HTTPS protocol');
+  }
+
+  if (parsed.username || parsed.password) {
+    errors.push('targetUrl must not contain credentials');
+  }
+
+  if (parsed.hash) {
+    errors.push('targetUrl must not contain a fragment');
+  }
+
+  const hostname = parsed.hostname;
+  // URL.hostname keeps brackets for IPv6 (e.g., "[::1]"). Strip for IP checks.
+  const bareHostname = hostname.replace(/^\[|\]$/g, '');
+
+  // Check blocked exact hostnames
+  if (BLOCKED_HOSTNAMES.has(bareHostname.toLowerCase())) {
+    errors.push('targetUrl hostname is not allowed (private/internal addresses are blocked)');
+    return errors;
+  }
+
+  // Check blocked hostname suffixes
+  for (const suffix of BLOCKED_HOSTNAME_SUFFIXES) {
+    if (bareHostname.toLowerCase().endsWith(suffix)) {
+      errors.push('targetUrl hostname is not allowed (private/internal addresses are blocked)');
+      return errors;
+    }
+  }
+
+  // Check if hostname is an IP address (v4 or v6) and validate against private ranges.
+  if (net.isIPv4(bareHostname)) {
+    if (isPrivateIPv4(bareHostname)) {
+      errors.push('targetUrl hostname is not allowed (private/internal addresses are blocked)');
+    }
+  } else if (net.isIPv6(bareHostname)) {
+    if (isPrivateIPv6(bareHostname)) {
+      errors.push('targetUrl hostname is not allowed (private/internal addresses are blocked)');
+    }
+  } else {
+    // It's a domain name — URL parser already normalized it.
+    // Check for numeric-only hostnames that could be decimal IP representations.
+    // e.g., "2130706433" = 127.0.0.1. Node's fetch resolves these.
+    if (/^\d+$/.test(bareHostname)) {
+      errors.push('targetUrl hostname must be a valid domain name or IP address');
+    }
+  }
+
+  return errors;
+}
+
+/**
+ * Validates string fields for control characters (log injection prevention).
+ */
+function hasControlChars(value: string): boolean {
+  return CONTROL_CHAR_REGEX.test(value);
+}
+
+/**
+ * Sanitizes request body to only include known fields.
+ * Prevents prototype pollution via __proto__, constructor, etc.
+ */
+function sanitizeBody<T extends Record<string, unknown>>(body: Record<string, unknown>, allowedKeys: string[]): T {
+  const clean = Object.create(null) as T;
+  for (const key of allowedKeys) {
+    if (key in body) {
+      (clean as Record<string, unknown>)[key] = body[key];
+    }
+  }
+  return clean;
+}
+
+/**
+ * Validates the create route request body.
+ */
+export function validateCreateRoute(req: Request, res: Response, next: NextFunction): void {
+  const errors: string[] = [];
+  const body = req.body || {};
+  const { name, path, targetUrl, methods, description } = body;
+
+  if (!name || typeof name !== 'string' || name.trim().length === 0) {
+    errors.push('name is required and must be a non-empty string');
+  } else if (name.length > MAX_NAME_LENGTH) {
+    errors.push(`name must be at most ${MAX_NAME_LENGTH} characters`);
+  } else if (hasControlChars(name)) {
+    errors.push('name must not contain control characters');
+  }
+
+  if (!path || typeof path !== 'string' || path.trim().length === 0) {
+    errors.push('path is required and must be a non-empty string');
+  } else if (path.length > MAX_PATH_LENGTH) {
+    errors.push(`path must be at most ${MAX_PATH_LENGTH} characters`);
+  } else if (!PATH_REGEX.test(path.trim())) {
+    errors.push('path must only contain alphanumeric characters, hyphens, underscores, and slashes');
+  }
+
+  if (!targetUrl || typeof targetUrl !== 'string') {
+    errors.push('targetUrl is required and must be a string');
+  } else if (targetUrl.length > MAX_URL_LENGTH) {
+    errors.push(`targetUrl must be at most ${MAX_URL_LENGTH} characters`);
+  } else {
+    errors.push(...validateTargetUrl(targetUrl));
+  }
+
+  if (methods !== undefined) {
+    if (!Array.isArray(methods)) {
+      errors.push('methods must be an array of HTTP method strings');
+    } else if (methods.length > MAX_METHODS_COUNT) {
+      errors.push(`methods array must have at most ${MAX_METHODS_COUNT} entries`);
+    } else {
+      for (const m of methods) {
+        if (typeof m !== 'string' || !ALLOWED_METHODS.has(m.toUpperCase())) {
+          errors.push(`Invalid method: "${m}". Allowed: ${Array.from(ALLOWED_METHODS).join(', ')}`);
+          break;
+        }
+      }
+    }
+  }
+
+  if (description !== undefined && typeof description !== 'string') {
+    errors.push('description must be a string');
+  } else if (description && description.length > MAX_DESCRIPTION_LENGTH) {
+    errors.push(`description must be at most ${MAX_DESCRIPTION_LENGTH} characters`);
+  } else if (description && hasControlChars(description)) {
+    errors.push('description must not contain control characters');
+  }
+
+  if (errors.length > 0) {
+    res.status(400).json({ error: 'Validation failed', details: errors });
+    return;
+  }
+
+  // Sanitize body to prevent prototype pollution
+  req.body = sanitizeBody(body, ['name', 'path', 'targetUrl', 'methods', 'description']);
+  next();
+}
+
+/**
+ * Validates the update route request body.
+ */
+export function validateUpdateRoute(req: Request, res: Response, next: NextFunction): void {
+  const errors: string[] = [];
+  const body = req.body || {};
+  const { name, path, targetUrl, methods, description, active } = body;
+
+  if (name !== undefined) {
+    if (typeof name !== 'string' || name.trim().length === 0) {
+      errors.push('name must be a non-empty string');
+    } else if (name.length > MAX_NAME_LENGTH) {
+      errors.push(`name must be at most ${MAX_NAME_LENGTH} characters`);
+    } else if (hasControlChars(name)) {
+      errors.push('name must not contain control characters');
+    }
+  }
+
+  if (path !== undefined) {
+    if (typeof path !== 'string' || path.trim().length === 0) {
+      errors.push('path must be a non-empty string');
+    } else if (path.length > MAX_PATH_LENGTH) {
+      errors.push(`path must be at most ${MAX_PATH_LENGTH} characters`);
+    } else if (!PATH_REGEX.test(path.trim())) {
+      errors.push('path must only contain alphanumeric characters, hyphens, underscores, and slashes');
+    }
+  }
+
+  if (targetUrl !== undefined) {
+    if (typeof targetUrl !== 'string') {
+      errors.push('targetUrl must be a string');
+    } else if (targetUrl.length > MAX_URL_LENGTH) {
+      errors.push(`targetUrl must be at most ${MAX_URL_LENGTH} characters`);
+    } else {
+      errors.push(...validateTargetUrl(targetUrl));
+    }
+  }
+
+  if (methods !== undefined) {
+    if (!Array.isArray(methods)) {
+      errors.push('methods must be an array of HTTP method strings');
+    } else if (methods.length > MAX_METHODS_COUNT) {
+      errors.push(`methods array must have at most ${MAX_METHODS_COUNT} entries`);
+    } else {
+      for (const m of methods) {
+        if (typeof m !== 'string' || !ALLOWED_METHODS.has(m.toUpperCase())) {
+          errors.push(`Invalid method: "${m}". Allowed: ${Array.from(ALLOWED_METHODS).join(', ')}`);
+          break;
+        }
+      }
+    }
+  }
+
+  if (description !== undefined && typeof description !== 'string') {
+    errors.push('description must be a string');
+  } else if (description && description.length > MAX_DESCRIPTION_LENGTH) {
+    errors.push(`description must be at most ${MAX_DESCRIPTION_LENGTH} characters`);
+  } else if (description && hasControlChars(description)) {
+    errors.push('description must not contain control characters');
+  }
+
+  if (active !== undefined && typeof active !== 'boolean') {
+    errors.push('active must be a boolean');
+  }
+
+  // Ensure at least one field is being updated
+  const hasUpdate = [name, path, targetUrl, methods, description, active].some((v) => v !== undefined);
+  if (!hasUpdate) {
+    errors.push('At least one field must be provided for update');
+  }
+
+  if (errors.length > 0) {
+    res.status(400).json({ error: 'Validation failed', details: errors });
+    return;
+  }
+
+  // Sanitize body to prevent prototype pollution
+  req.body = sanitizeBody(body, ['name', 'path', 'targetUrl', 'methods', 'description', 'active']);
+  next();
+}
