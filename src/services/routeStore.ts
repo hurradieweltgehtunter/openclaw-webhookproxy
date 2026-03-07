@@ -92,7 +92,7 @@ class RouteStore {
       name: payload.name,
       description: payload.description || '',
       path: normalizedPath,
-      targetUrl: payload.targetUrl,
+      targetPath: this.normalizeTargetPath(payload.targetPath),
       methods: (payload.methods || ['POST']).map((m) => m.toUpperCase()),
       active: true,
       createdAt: now,
@@ -151,7 +151,7 @@ class RouteStore {
 
     if (payload.name !== undefined) route.name = payload.name;
     if (payload.description !== undefined) route.description = payload.description;
-    if (payload.targetUrl !== undefined) route.targetUrl = payload.targetUrl;
+    if (payload.targetPath !== undefined) route.targetPath = this.normalizeTargetPath(payload.targetPath);
     if (payload.methods !== undefined) route.methods = payload.methods.map((m) => m.toUpperCase());
     if (payload.active !== undefined) route.active = payload.active;
     // hmacSecret: explicit null clears the secret, undefined leaves unchanged
@@ -220,6 +220,14 @@ class RouteStore {
   }
 
   /**
+   * Normalizes a target path: trim, strip leading/trailing slashes.
+   * Unlike route paths, target paths are NOT lowercased (case may matter for OpenClaw routing).
+   */
+  private normalizeTargetPath(p: string): string {
+    return p.trim().replace(/^\/+|\/+$/g, '');
+  }
+
+  /**
    * Loads routes from the JSON file on disk.
    */
   private async loadFromDisk(): Promise<void> {
@@ -234,6 +242,21 @@ class RouteStore {
       this.routes.clear();
       this.pathIndex.clear();
       for (const route of data.routes) {
+        // Migrate legacy targetUrl to targetPath
+        const legacy = route as unknown as Record<string, unknown>;
+        if (legacy.targetUrl && !route.targetPath) {
+          try {
+            const url = new URL(legacy.targetUrl as string);
+            // Strip /hooks/ prefix if present (OpenClaw convention)
+            route.targetPath = url.pathname.replace(/^\/hooks\//, '').replace(/^\//, '');
+            console.log(`[RouteStore] Migrated route "${route.name}": targetUrl → targetPath "${route.targetPath}"`);
+          } catch {
+            route.targetPath = '';
+            console.warn(`[RouteStore] Route "${route.name}" (${route.id}): failed to migrate targetUrl, set targetPath to empty`);
+          }
+          delete legacy.targetUrl;
+        }
+
         // Backfill HMAC defaults for routes saved before HMAC support was added
         if (route.hmacSecret === undefined) route.hmacSecret = null;
         if (!route.hmacHeader) route.hmacHeader = 'x-hub-signature-256';

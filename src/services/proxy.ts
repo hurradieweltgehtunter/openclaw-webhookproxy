@@ -1,16 +1,6 @@
-import dns from 'dns/promises';
-import net from 'net';
 import type { Request } from 'express';
 import { config } from '../config';
-import { validateResolvedIP } from '../middleware/validation';
 import type { WebhookRoute } from '../types';
-
-/**
- * Checks if a hostname is in the allowed internal targets list.
- */
-function isAllowedInternalTarget(hostname: string): boolean {
-  return config.allowedInternalTargets.includes(hostname.toLowerCase());
-}
 
 /** Max upstream response body size (10 MB) to prevent OOM from malicious upstreams */
 const MAX_RESPONSE_BODY_SIZE = 10 * 1024 * 1024;
@@ -63,65 +53,19 @@ const ALLOWED_FORWARD_HEADERS = new Set([
 ]);
 
 /**
- * Resolves a hostname via DNS and validates all resolved IPs against
- * private/reserved ranges. Prevents DNS rebinding / TOCTOU SSRF attacks.
- *
- * @param hostname - The hostname to resolve (not an IP literal)
- * @throws Error if any resolved IP is private/reserved
- */
-async function validateDNSResolution(hostname: string): Promise<void> {
-  // Resolve both A (IPv4) and AAAA (IPv6) records
-  const [ipv4Results, ipv6Results] = await Promise.allSettled([
-    dns.resolve4(hostname),
-    dns.resolve6(hostname),
-  ]);
-
-  const allIPs: string[] = [];
-  if (ipv4Results.status === 'fulfilled') allIPs.push(...ipv4Results.value);
-  if (ipv6Results.status === 'fulfilled') allIPs.push(...ipv6Results.value);
-
-  if (allIPs.length === 0) {
-    throw new Error('DNS resolution failed: no addresses found');
-  }
-
-  for (const ip of allIPs) {
-    const error = validateResolvedIP(ip);
-    if (error) {
-      throw new Error(`SSRF blocked: ${hostname} resolved to private/reserved IP`);
-    }
-  }
-}
-
-/**
  * Forwards an incoming webhook request to the OpenClaw target,
  * injecting the x-openclaw-token header.
  *
- * Performs DNS resolution-time SSRF validation to prevent DNS rebinding attacks.
+ * Constructs the target URL from FORWARD_BASE_URL + /hooks/ + route.targetPath.
+ * No SSRF validation needed — the base URL is operator-controlled via env var.
  *
  * @param req - The incoming Express request
  * @param route - The matched webhook route
  * @returns The proxied response result
  */
 export async function forwardWebhook(req: Request, route: WebhookRoute): Promise<ProxyResult> {
-  // SSRF: Validate resolved IPs at fetch time to prevent DNS rebinding.
-  // This runs on every request, not just at route creation time.
-  const targetUrl = new URL(route.targetUrl);
-  const hostname = targetUrl.hostname.replace(/^\[|\]$/g, '');
-
-  // Skip DNS rebinding check for allowed internal targets (Railway internal network)
-  const isIPLiteral = net.isIPv4(hostname) || net.isIPv6(hostname);
-  if (!isIPLiteral && !isAllowedInternalTarget(hostname)) {
-    try {
-      await validateDNSResolution(hostname);
-    } catch (err) {
-      console.error(`[Proxy] SSRF blocked for route "${route.path}":`, err instanceof Error ? err.message : 'Unknown error');
-      return {
-        status: 502,
-        headers: {},
-        body: JSON.stringify({ error: 'Bad gateway: upstream host resolution blocked' }),
-      };
-    }
-  }
+  // Construct the full target URL: {FORWARD_BASE_URL}/hooks/{targetPath}
+  const targetUrl = `${config.forwardBaseUrl}/hooks/${route.targetPath}`;
 
   const forwardHeaders: Record<string, string> = {};
 
@@ -169,13 +113,13 @@ export async function forwardWebhook(req: Request, route: WebhookRoute): Promise
   const timeout = setTimeout(() => controller.abort(), config.proxyTimeoutMs);
 
   try {
-    const response = await fetch(route.targetUrl, {
+    const response = await fetch(targetUrl, {
       method: req.method,
       headers: forwardHeaders,
       body: body,
       signal: controller.signal,
       // SECURITY: Do not follow redirects to prevent SSRF via open redirectors.
-      // A malicious targetUrl could redirect to internal/private endpoints.
+      // Redirects could lead to unintended endpoints.
       redirect: 'error',
     });
 
@@ -218,7 +162,9 @@ export async function forwardWebhook(req: Request, route: WebhookRoute): Promise
       };
     }
 
-    console.error('[Proxy] Failed to forward to upstream:', err instanceof Error ? err.message : 'Unknown error');
+    const errMsg = err instanceof Error ? err.message : 'Unknown error';
+    const cause = err instanceof Error && 'cause' in err && err.cause instanceof Error ? err.cause.message : '';
+    console.error(`[Proxy] Failed to forward to ${targetUrl}:`, cause ? `${errMsg} (cause: ${cause})` : errMsg);
     return {
       status: 502,
       headers: {},

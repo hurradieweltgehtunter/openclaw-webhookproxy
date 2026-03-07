@@ -4,7 +4,7 @@
 
 OpenClaw's `/hooks` endpoints require an authentication header (`x-openclaw-token`) on every request. Most external platforms (Linear, Stripe, GitHub, 11Labs, etc.) do not support setting custom headers on webhook deliveries.
 
-The **Webhook Proxy** solves this by sitting between external platforms and OpenClaw. It receives unauthenticated webhooks, injects the `x-openclaw-token` header, and forwards them to OpenClaw over Railway's internal network.
+The **Webhook Proxy** solves this by sitting between external platforms and OpenClaw. It receives unauthenticated webhooks, optionally verifies HMAC signatures, injects the `x-openclaw-token` header, and forwards them to OpenClaw over Railway's internal network.
 
 ```
 External Platform (Linear, Stripe, etc.)
@@ -14,11 +14,12 @@ External Platform (Linear, Stripe, etc.)
 +-------------------+
 | Webhook Proxy     |  ← Public endpoint, no auth required from sender
 |  + Rate limiting  |
+|  + HMAC verify    |
 |  + Validation     |
 |  + Header inject  |
 +-------------------+
         |
-        | POST http://openclaw.railway.internal:18789/hooks/linear
+        | POST {FORWARD_BASE_URL}/hooks/{targetPath}
         | + x-openclaw-token: <token>
         v
 +-------------------+
@@ -37,16 +38,30 @@ External Platform (Linear, Stripe, etc.)
 
 The management API (`/api/routes`) is restricted to `openclaw.railway.internal` via host allowlisting. Only OpenClaw can create, update, or delete routes.
 
+## URL Construction
+
+The proxy constructs the forwarding URL automatically:
+
+```
+{FORWARD_BASE_URL}/hooks/{targetPath}
+```
+
+For example, with `FORWARD_BASE_URL=http://openclaw.railway.internal:18789` and a route with `targetPath: "callflows/call-completed"`:
+
+```
+http://openclaw.railway.internal:18789/hooks/callflows/call-completed
+```
+
+The `/hooks/` segment is fixed — it matches OpenClaw's webhook endpoint convention.
+
 ## Environment Variables on Webhook Proxy
 
 These are already configured on the Webhook Proxy Railway service:
 
 | Variable | Value |
 |---|---|
+| `FORWARD_BASE_URL` | `http://openclaw.railway.internal:18789` |
 | `ALLOWED_MANAGEMENT_HOSTS` | `openclaw.railway.internal` |
-| `ALLOWED_INTERNAL_TARGETS` | `openclaw.railway.internal` |
-
-`ALLOWED_INTERNAL_TARGETS` allows OpenClaw's Railway-internal hostname to be used as a `targetUrl` without requiring HTTPS. Without it, the SSRF protection would block `http://openclaw.railway.internal:*` URLs.
 
 ## Environment Variables on OpenClaw
 
@@ -55,7 +70,7 @@ These are already configured on the OpenClaw Railway service:
 | Variable | Value |
 |---|---|
 | `WEBHOOK_PROXY_URL` | `http://webhook-proxy.railway.internal:8080` |
-| `WEBHOOK_PROXY_API_KEY` | `e1a92734307641d36f78c7cc801afd05d1bb627944fee5bc6ed5de09779dcab2` |
+| `WEBHOOK_PROXY_API_KEY` | *(configured)* |
 
 ## Managing Routes from OpenClaw
 
@@ -73,7 +88,7 @@ const response = await fetch(`${process.env.WEBHOOK_PROXY_URL}/api/routes`, {
   body: JSON.stringify({
     name: 'Linear Webhook',
     path: 'linear',
-    targetUrl: 'http://openclaw.railway.internal:18789/hooks/linear',
+    targetPath: 'linear',
     description: 'Linear issue and project events',
     methods: ['POST'],
   }),
@@ -86,6 +101,27 @@ const route = await response.json();
 After creation, configure the external platform to send webhooks to:
 ```
 https://mortimer-hooks.florianlenz.com/webhooks/linear
+```
+
+### Create a Route with HMAC Verification
+
+```typescript
+// ElevenLabs example
+const response = await fetch(`${process.env.WEBHOOK_PROXY_URL}/api/routes`, {
+  method: 'POST',
+  headers: {
+    'Authorization': `Bearer ${process.env.WEBHOOK_PROXY_API_KEY}`,
+    'Content-Type': 'application/json',
+  },
+  body: JSON.stringify({
+    name: 'ElevenLabs Call Completed',
+    path: 'callflows/call-completed',
+    targetPath: 'callflows/call-completed',
+    hmacSecret: '<your-elevenlabs-webhook-secret>',
+    hmacHeader: 'elevenlabs-signature',
+    hmacPayloadMode: 'elevenlabs',
+  }),
+});
 ```
 
 ### List All Routes
@@ -130,8 +166,9 @@ await fetch(`${process.env.WEBHOOK_PROXY_URL}/api/routes/${routeId}`, {
 ## Setting Up a New Webhook Integration (Step by Step)
 
 1. **Create a route** via the management API (see above), using:
-   - `path`: a URL-safe identifier (e.g., `linear`, `stripe`, `github-issues`)
-   - `targetUrl`: `http://openclaw.railway.internal:18789/hooks/<name>` where `<name>` matches the OpenClaw hook handler
+   - `path`: a URL-safe identifier for the incoming webhook (e.g., `linear`, `callflows/call-completed`)
+   - `targetPath`: the path appended to `FORWARD_BASE_URL/hooks/` (often the same as `path`)
+   - HMAC fields if the platform supports signature verification
 
 2. **Configure the external platform** to send webhooks to:
    ```
@@ -150,7 +187,11 @@ await fetch(`${process.env.WEBHOOK_PROXY_URL}/api/routes/${routeId}`, {
    {
      "name": "Linear",
      "path": "linear",
-     "targetUrl": "http://openclaw.railway.internal:18789/hooks/linear"
+     "targetPath": "linear",
+     "hmacSecret": "<linear-webhook-secret>",
+     "hmacHeader": "x-linear-signature",
+     "hmacPrefix": "",
+     "hmacPayloadMode": "raw"
    }
    ```
 
@@ -158,7 +199,7 @@ await fetch(`${process.env.WEBHOOK_PROXY_URL}/api/routes/${routeId}`, {
    - **URL**: `https://mortimer-hooks.florianlenz.com/webhooks/linear`
    - **Events**: Select desired events
 
-3. Linear sends webhook → Proxy injects `x-openclaw-token` → OpenClaw receives it.
+3. Linear sends webhook → Proxy verifies signature → Injects `x-openclaw-token` → OpenClaw receives it.
 
 ## MCP Server (AI-Assisted Route Management)
 
@@ -174,20 +215,22 @@ An MCP server is included for managing routes conversationally via Claude or any
       "args": ["/path/to/webhook-proxy/mcp-server/dist/index.js"],
       "env": {
         "WEBHOOK_PROXY_URL": "http://webhook-proxy.railway.internal:8080",
-        "WEBHOOK_PROXY_API_KEY": "e1a92734307641d36f78c7cc801afd05d1bb627944fee5bc6ed5de09779dcab2"
+        "WEBHOOK_PROXY_API_KEY": "<your-api-key>"
       }
     }
   }
 }
 ```
 
-Then ask Claude: *"Create a webhook route for Stripe that forwards to OpenClaw"*
+Then ask Claude: *"Create a webhook route for ElevenLabs call-completed with HMAC verification"*
 
 ## Security Notes
 
 - The proxy's management API is **only accessible from OpenClaw** (`openclaw.railway.internal`)
 - External requests to `/api/routes` return **403 Forbidden**
 - All webhook forwarding uses Railway's **internal network** (never leaves the cluster)
+- The forwarding base URL is **operator-controlled** via `FORWARD_BASE_URL` env var (no SSRF risk)
+- HMAC signature verification prevents forged webhooks (per-route, optional)
 - OpenClaw's `/hooks` endpoints are behind **Cloudflare Zero Trust** on the public domain
 - The proxy injects `x-openclaw-token` automatically — external platforms never see it
 - Rate limiting: 100 webhook requests/min per IP, 30 management API requests/min per IP

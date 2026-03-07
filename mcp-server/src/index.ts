@@ -156,13 +156,12 @@ server.registerTool(
       path: z
         .string()
         .describe(
-          "URL path segment for the webhook endpoint (e.g., 'linear'). Alphanumeric, hyphens, underscores only."
+          "URL path segment for the incoming webhook endpoint (e.g., 'linear'). Alphanumeric, hyphens, underscores, slashes."
         ),
-      targetUrl: z
+      targetPath: z
         .string()
-        .url()
         .describe(
-          "The OpenClaw target URL to forward webhooks to (must be HTTPS)"
+          "Path appended to the proxy's FORWARD_BASE_URL/hooks/ for forwarding (e.g., 'callflows/call-completed'). Alphanumeric, hyphens, underscores, slashes."
         ),
       description: z
         .string()
@@ -211,9 +210,9 @@ server.registerTool(
         ),
     },
   },
-  async ({ name, path, targetUrl, description, methods, hmacSecret, hmacHeader, hmacAlgorithm, hmacEncoding, hmacPrefix, hmacPayloadMode }) => {
+  async ({ name, path, targetPath, description, methods, hmacSecret, hmacHeader, hmacAlgorithm, hmacEncoding, hmacPrefix, hmacPayloadMode }) => {
     try {
-      const body: Record<string, unknown> = { name, path, targetUrl };
+      const body: Record<string, unknown> = { name, path, targetPath };
       if (description !== undefined) body.description = description;
       if (methods !== undefined) body.methods = methods;
       if (hmacSecret !== undefined) body.hmacSecret = hmacSecret;
@@ -248,12 +247,11 @@ server.registerTool(
     inputSchema: {
       id: z.string().describe("The route UUID to update"),
       name: z.string().optional().describe("New human-readable name"),
-      path: z.string().optional().describe("New URL path segment"),
-      targetUrl: z
+      path: z.string().optional().describe("New incoming webhook path segment"),
+      targetPath: z
         .string()
-        .url()
         .optional()
-        .describe("New target URL (must be HTTPS)"),
+        .describe("New target path for forwarding (appended to FORWARD_BASE_URL/hooks/)"),
       description: z.string().optional().describe("New description"),
       methods: z
         .array(z.enum(["GET", "POST", "PUT", "PATCH", "DELETE"]))
@@ -302,12 +300,12 @@ server.registerTool(
         ),
     },
   },
-  async ({ id, name, path, targetUrl, description, methods, active, hmacSecret, hmacHeader, hmacAlgorithm, hmacEncoding, hmacPrefix, hmacPayloadMode }) => {
+  async ({ id, name, path, targetPath, description, methods, active, hmacSecret, hmacHeader, hmacAlgorithm, hmacEncoding, hmacPrefix, hmacPayloadMode }) => {
     try {
       const body: Record<string, unknown> = {};
       if (name !== undefined) body.name = name;
       if (path !== undefined) body.path = path;
-      if (targetUrl !== undefined) body.targetUrl = targetUrl;
+      if (targetPath !== undefined) body.targetPath = targetPath;
       if (description !== undefined) body.description = description;
       if (methods !== undefined) body.methods = methods;
       if (active !== undefined) body.active = active;

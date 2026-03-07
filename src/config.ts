@@ -37,6 +37,11 @@ export const config = {
    * "bearer" -> Authorization: Bearer <token> */
   openClawAuthMode: (process.env.OPENCLAW_AUTH_MODE || 'header') as 'header' | 'bearer',
 
+  /** Base URL for forwarding webhooks to OpenClaw — REQUIRED.
+   * The proxy appends /hooks/{targetPath} to this URL.
+   * Example: http://openclaw.railway.internal:18789 */
+  forwardBaseUrl: (process.env.FORWARD_BASE_URL || '').replace(/\/+$/, ''),
+
   /** Path to the persistent routes JSON file */
   routesFilePath: process.env.ROUTES_FILE_PATH || path.resolve(process.cwd(), 'data', 'routes.json'),
 
@@ -68,10 +73,8 @@ export const config = {
     ? process.env.ALLOWED_MANAGEMENT_HOSTS.split(',').map((h) => h.trim()).filter(Boolean)
     : null,
 
-  /** Optional: internal hostnames allowed as targetUrl destinations.
-   * Bypasses HTTPS and private domain SSRF checks for these hosts.
-   * Comma-separated list of hostnames (e.g., "openclaw.railway.internal").
-   * Only used for Railway internal networking where HTTPS is not available. */
+  /** @deprecated No longer used — SSRF validation removed in favor of FORWARD_BASE_URL.
+   * Kept for backwards compatibility with existing env configs. */
   allowedInternalTargets: process.env.ALLOWED_INTERNAL_TARGETS
     ? process.env.ALLOWED_INTERNAL_TARGETS.split(',').map((h) => h.trim().toLowerCase()).filter(Boolean)
     : [],
@@ -92,6 +95,18 @@ export function validateConfig(): void {
   }
   if (!config.openClawToken) {
     errors.push('OPENCLAW_HOOKS_TOKEN is required (the hooks.token from your OpenClaw config)');
+  }
+  if (!config.forwardBaseUrl) {
+    errors.push('FORWARD_BASE_URL is required (e.g., http://openclaw.railway.internal:18789)');
+  } else {
+    try {
+      const parsed = new URL(config.forwardBaseUrl);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        errors.push('FORWARD_BASE_URL must use HTTP or HTTPS protocol');
+      }
+    } catch {
+      errors.push('FORWARD_BASE_URL must be a valid URL');
+    }
   }
   if (!['header', 'bearer'].includes(config.openClawAuthMode)) {
     errors.push('OPENCLAW_AUTH_MODE must be "header" or "bearer"');

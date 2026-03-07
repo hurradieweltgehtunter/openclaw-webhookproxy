@@ -1,6 +1,5 @@
 import type { Request, Response, NextFunction } from 'express';
 import net from 'net';
-import { config } from '../config';
 
 /** Valid HTTP methods for webhook routes */
 const ALLOWED_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']);
@@ -10,7 +9,7 @@ const MAX_METHODS_COUNT = 5;
 const MAX_NAME_LENGTH = 128;
 const MAX_DESCRIPTION_LENGTH = 512;
 const MAX_PATH_LENGTH = 128;
-const MAX_URL_LENGTH = 2048;
+const MAX_TARGET_PATH_LENGTH = 512;
 const MAX_HMAC_SECRET_LENGTH = 512;
 const MAX_HMAC_HEADER_LENGTH = 128;
 const MAX_HMAC_PREFIX_LENGTH = 64;
@@ -223,89 +222,38 @@ export function validateResolvedIP(ip: string): string | null {
   return null;
 }
 
+/** Regex for valid target path segments: alphanumeric, hyphens, underscores, slashes */
+const TARGET_PATH_REGEX = /^[a-zA-Z0-9\-_/]+$/;
+
 /**
- * Validates a targetUrl for SSRF protection.
- * Parses with URL constructor, enforces HTTPS, blocks private/internal hosts.
- * Uses proper IP parsing to handle all encoding tricks (octal, decimal, hex, IPv6 mapped).
+ * Validates a targetPath for route forwarding.
+ * The path is appended to FORWARD_BASE_URL/hooks/ — no SSRF risk since the base URL
+ * is operator-controlled via environment variable.
  *
  * @returns Array of error messages (empty if valid)
  */
-function validateTargetUrl(targetUrl: string): string[] {
+function validateTargetPath(targetPath: string): string[] {
   const errors: string[] = [];
 
-  let parsed: URL;
-  try {
-    parsed = new URL(targetUrl);
-  } catch {
-    errors.push('targetUrl must be a valid URL');
+  if (targetPath.trim().length === 0) {
+    errors.push('targetPath must be a non-empty string');
     return errors;
   }
 
-  const hostname = parsed.hostname;
-  const bareHostname = hostname.replace(/^\[|\]$/g, '').toLowerCase();
-
-  // Check if hostname is in the allowed internal targets list.
-  // These bypass HTTPS and private domain checks for Railway internal networking.
-  const isAllowedInternal = config.allowedInternalTargets.includes(bareHostname);
-
-  if (isAllowedInternal) {
-    // For allowed internal targets, only enforce: valid URL, no credentials, no fragments.
-    // HTTP is permitted (Railway internal network does not support TLS).
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      errors.push('targetUrl must use HTTP or HTTPS protocol');
-    }
-    if (parsed.username || parsed.password) {
-      errors.push('targetUrl must not contain credentials');
-    }
-    if (parsed.hash) {
-      errors.push('targetUrl must not contain a fragment');
-    }
+  if (targetPath.length > MAX_TARGET_PATH_LENGTH) {
+    errors.push(`targetPath must be at most ${MAX_TARGET_PATH_LENGTH} characters`);
     return errors;
   }
 
-  // Standard SSRF validation for external targets
-  if (parsed.protocol !== 'https:') {
-    errors.push('targetUrl must use HTTPS protocol');
-  }
-
-  if (parsed.username || parsed.password) {
-    errors.push('targetUrl must not contain credentials');
-  }
-
-  if (parsed.hash) {
-    errors.push('targetUrl must not contain a fragment');
-  }
-
-  // Check blocked exact hostnames
-  if (BLOCKED_HOSTNAMES.has(bareHostname)) {
-    errors.push('targetUrl hostname is not allowed (private/internal addresses are blocked)');
+  if (!TARGET_PATH_REGEX.test(targetPath.trim())) {
+    errors.push('targetPath must only contain alphanumeric characters, hyphens, underscores, and slashes');
     return errors;
   }
 
-  // Check blocked hostname suffixes
-  for (const suffix of BLOCKED_HOSTNAME_SUFFIXES) {
-    if (bareHostname.endsWith(suffix)) {
-      errors.push('targetUrl hostname is not allowed (private/internal addresses are blocked)');
-      return errors;
-    }
-  }
-
-  // Check if hostname is an IP address (v4 or v6) and validate against private ranges.
-  if (net.isIPv4(bareHostname)) {
-    if (isPrivateIPv4(bareHostname)) {
-      errors.push('targetUrl hostname is not allowed (private/internal addresses are blocked)');
-    }
-  } else if (net.isIPv6(bareHostname)) {
-    if (isPrivateIPv6(bareHostname)) {
-      errors.push('targetUrl hostname is not allowed (private/internal addresses are blocked)');
-    }
-  } else {
-    // It's a domain name — URL parser already normalized it.
-    // Check for numeric-only hostnames that could be decimal IP representations.
-    // e.g., "2130706433" = 127.0.0.1. Node's fetch resolves these.
-    if (/^\d+$/.test(bareHostname)) {
-      errors.push('targetUrl hostname must be a valid domain name or IP address');
-    }
+  // Block path traversal
+  if (targetPath.includes('..')) {
+    errors.push('targetPath must not contain path traversal sequences');
+    return errors;
   }
 
   return errors;
@@ -421,7 +369,7 @@ function sanitizeBody<T extends Record<string, unknown>>(body: Record<string, un
 export function validateCreateRoute(req: Request, res: Response, next: NextFunction): void {
   const errors: string[] = [];
   const body = req.body || {};
-  const { name, path, targetUrl, methods, description } = body;
+  const { name, path, targetPath, methods, description } = body;
 
   if (!name || typeof name !== 'string' || name.trim().length === 0) {
     errors.push('name is required and must be a non-empty string');
@@ -439,12 +387,10 @@ export function validateCreateRoute(req: Request, res: Response, next: NextFunct
     errors.push('path must only contain alphanumeric characters, hyphens, underscores, and slashes');
   }
 
-  if (!targetUrl || typeof targetUrl !== 'string') {
-    errors.push('targetUrl is required and must be a string');
-  } else if (targetUrl.length > MAX_URL_LENGTH) {
-    errors.push(`targetUrl must be at most ${MAX_URL_LENGTH} characters`);
+  if (!targetPath || typeof targetPath !== 'string') {
+    errors.push('targetPath is required and must be a string');
   } else {
-    errors.push(...validateTargetUrl(targetUrl));
+    errors.push(...validateTargetPath(targetPath));
   }
 
   if (methods !== undefined) {
@@ -479,7 +425,7 @@ export function validateCreateRoute(req: Request, res: Response, next: NextFunct
   }
 
   // Sanitize body to prevent prototype pollution
-  req.body = sanitizeBody(body, ['name', 'path', 'targetUrl', 'methods', 'description', 'hmacSecret', 'hmacHeader', 'hmacAlgorithm', 'hmacEncoding', 'hmacPrefix', 'hmacPayloadMode']);
+  req.body = sanitizeBody(body, ['name', 'path', 'targetPath', 'methods', 'description', 'hmacSecret', 'hmacHeader', 'hmacAlgorithm', 'hmacEncoding', 'hmacPrefix', 'hmacPayloadMode']);
   next();
 }
 
@@ -489,7 +435,7 @@ export function validateCreateRoute(req: Request, res: Response, next: NextFunct
 export function validateUpdateRoute(req: Request, res: Response, next: NextFunction): void {
   const errors: string[] = [];
   const body = req.body || {};
-  const { name, path, targetUrl, methods, description, active } = body;
+  const { name, path, targetPath, methods, description, active } = body;
 
   if (name !== undefined) {
     if (typeof name !== 'string' || name.trim().length === 0) {
@@ -511,13 +457,11 @@ export function validateUpdateRoute(req: Request, res: Response, next: NextFunct
     }
   }
 
-  if (targetUrl !== undefined) {
-    if (typeof targetUrl !== 'string') {
-      errors.push('targetUrl must be a string');
-    } else if (targetUrl.length > MAX_URL_LENGTH) {
-      errors.push(`targetUrl must be at most ${MAX_URL_LENGTH} characters`);
+  if (targetPath !== undefined) {
+    if (typeof targetPath !== 'string') {
+      errors.push('targetPath must be a string');
     } else {
-      errors.push(...validateTargetUrl(targetUrl));
+      errors.push(...validateTargetPath(targetPath));
     }
   }
 
@@ -553,7 +497,7 @@ export function validateUpdateRoute(req: Request, res: Response, next: NextFunct
 
   // Ensure at least one field is being updated
   const { hmacSecret, hmacHeader, hmacAlgorithm, hmacEncoding, hmacPrefix, hmacPayloadMode } = body;
-  const hasUpdate = [name, path, targetUrl, methods, description, active, hmacSecret, hmacHeader, hmacAlgorithm, hmacEncoding, hmacPrefix, hmacPayloadMode].some((v) => v !== undefined);
+  const hasUpdate = [name, path, targetPath, methods, description, active, hmacSecret, hmacHeader, hmacAlgorithm, hmacEncoding, hmacPrefix, hmacPayloadMode].some((v) => v !== undefined);
   if (!hasUpdate) {
     errors.push('At least one field must be provided for update');
   }
@@ -564,6 +508,6 @@ export function validateUpdateRoute(req: Request, res: Response, next: NextFunct
   }
 
   // Sanitize body to prevent prototype pollution
-  req.body = sanitizeBody(body, ['name', 'path', 'targetUrl', 'methods', 'description', 'active', 'hmacSecret', 'hmacHeader', 'hmacAlgorithm', 'hmacEncoding', 'hmacPrefix', 'hmacPayloadMode']);
+  req.body = sanitizeBody(body, ['name', 'path', 'targetPath', 'methods', 'description', 'active', 'hmacSecret', 'hmacHeader', 'hmacAlgorithm', 'hmacEncoding', 'hmacPrefix', 'hmacPayloadMode']);
   next();
 }
