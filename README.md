@@ -43,7 +43,8 @@ External Platform (Linear, 11Labs, etc.)
 | `RATE_LIMIT_API_WINDOW_MINUTES` | No | `1` | Rate limit window for API (minutes) |
 | `MAX_BODY_SIZE` | No | `5mb` | Maximum request body size |
 | `PROXY_TIMEOUT_MS` | No | `30000` | Upstream request timeout (ms) |
-| `ALLOWED_MANAGEMENT_HOSTS` | No | — | Restrict management API to specific hosts. Comma-separated IPs, CIDR ranges, or hostnames (e.g., `10.0.0.5,192.168.1.0/24,openclaw.railway.internal`) |
+| `ALLOWED_MANAGEMENT_HOSTS` | No | — | Restrict management API to specific hosts. Comma-separated IPs, CIDR ranges (IPv4 and IPv6), or hostnames (e.g., `10.0.0.5,fd12::/16,192.168.1.0/24,openclaw.railway.internal`). Hostnames are re-resolved periodically. |
+| `DNS_REFRESH_INTERVAL_MS` | No | `60000` | Interval for re-resolving hostnames in `ALLOWED_MANAGEMENT_HOSTS` (ms). |
 
 ### Deploy on Railway
 

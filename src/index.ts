@@ -3,7 +3,7 @@ import { config, validateConfig } from './config';
 import { routeStore } from './services/routeStore';
 import { createLogger, setLogLevel } from './services/logger';
 import { securityHeaders, noCache } from './middleware/security';
-import { initializeHostAllowlist, hostAllowlistGuard } from './middleware/hostAllowlist';
+import { initializeHostAllowlist, stopHostAllowlistRefresh, hostAllowlistGuard } from './middleware/hostAllowlist';
 import webhookRoutes from './routes/webhook';
 import managementRoutes from './routes/management';
 
@@ -104,6 +104,7 @@ async function main(): Promise<void> {
   // Graceful shutdown — finish in-flight requests before exiting
   const shutdown = (signal: string) => {
     logger.info('Shutdown signal received', { signal });
+    stopHostAllowlistRefresh();
     server.close(() => {
       logger.info('All connections closed');
       process.exit(0);
