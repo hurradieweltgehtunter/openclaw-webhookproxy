@@ -45,6 +45,12 @@ router.all('/{*path}', async (req: Request, res: Response): Promise<void> => {
     return;
   }
 
+  logger.info('Received webhook request', {
+    method: req.method,
+    path: routePath,
+    route: route.name,
+  });
+
   // Verify HTTP method is allowed for this route
   if (!route.methods.includes(req.method.toUpperCase())) {
     res.status(405).json({ error: `Method ${req.method} not allowed for this webhook route` });
