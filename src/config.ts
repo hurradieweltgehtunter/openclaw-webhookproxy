@@ -92,6 +92,14 @@ export const config = {
     ? process.env.ALLOWED_MANAGEMENT_HOSTS.split(',').map((h) => h.trim()).filter(Boolean)
     : null,
 
+  /** DNS resolution order for outbound connections.
+   * "ipv4first" -> Prefer IPv4 addresses (default, recommended for container environments)
+   * "verbatim"  -> Use OS-default order (may prefer IPv6)
+   * Node.js 22's fetch (undici) uses Happy Eyeballs (autoSelectFamily) which can hang
+   * on dual-stack internal networks when one address family is unreachable but doesn't
+   * refuse connections. Setting "ipv4first" avoids this issue. */
+  dnsResultOrder: (process.env.DNS_RESULT_ORDER || 'ipv4first') as 'ipv4first' | 'verbatim',
+
   /** @deprecated No longer used — SSRF validation removed in favor of FORWARD_BASE_URL.
    * Kept for backwards compatibility with existing env configs. */
   allowedInternalTargets: process.env.ALLOWED_INTERNAL_TARGETS
@@ -129,6 +137,9 @@ export function validateConfig(): void {
   }
   if (!['header', 'bearer'].includes(config.openClawAuthMode)) {
     errors.push('OPENCLAW_AUTH_MODE must be "header" or "bearer"');
+  }
+  if (!['ipv4first', 'verbatim'].includes(config.dnsResultOrder)) {
+    errors.push('DNS_RESULT_ORDER must be "ipv4first" or "verbatim"');
   }
 
   if (errors.length > 0) {

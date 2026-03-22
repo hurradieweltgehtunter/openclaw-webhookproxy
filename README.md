@@ -45,6 +45,7 @@ External Platform (Linear, 11Labs, etc.)
 | `PROXY_TIMEOUT_MS` | No | `30000` | Upstream request timeout (ms) |
 | `ALLOWED_MANAGEMENT_HOSTS` | No | — | Restrict management API to specific hosts. Comma-separated IPs, CIDR ranges (IPv4 and IPv6), or hostnames (e.g., `10.0.0.5,fd12::/16,192.168.1.0/24,openclaw.railway.internal`). Hostnames are re-resolved periodically. |
 | `DNS_REFRESH_INTERVAL_MS` | No | `60000` | Interval for re-resolving hostnames in `ALLOWED_MANAGEMENT_HOSTS` (ms). |
+| `DNS_RESULT_ORDER` | No | `ipv4first` | DNS resolution order: `ipv4first` or `verbatim`. Node.js 22+ fetch can hang on dual-stack networks when one address family is unreachable. Use `ipv4first` (default) in container/cloud environments. |
 
 ### Deploy on Railway
 

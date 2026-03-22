@@ -1,3 +1,4 @@
+import dns from 'node:dns';
 import express from 'express';
 import { config, validateConfig } from './config';
 import { routeStore } from './services/routeStore';
@@ -18,6 +19,12 @@ const logger = createLogger('Server');
 async function main(): Promise<void> {
   // Validate required configuration
   validateConfig();
+
+  // Set DNS resolution order before any network calls.
+  // Node.js 22's fetch (undici) uses Happy Eyeballs (autoSelectFamily) which can hang
+  // on dual-stack internal networks when one address family is unreachable but doesn't
+  // refuse connections. Defaults to "ipv4first" to avoid this issue.
+  dns.setDefaultResultOrder(config.dnsResultOrder);
 
   // Apply validated log level from config
   setLogLevel(config.logLevel);
