@@ -23,7 +23,8 @@
 | `RATE_LIMIT_API_WINDOW_MINUTES` | `1` | Management API rate limit window in minutes. Min 1. |
 | `MAX_BODY_SIZE` | `5mb` | Max request body size (Express format). |
 | `PROXY_TIMEOUT_MS` | `30000` | Upstream request timeout in milliseconds. Min 1000. |
-| `ALLOWED_MANAGEMENT_HOSTS` | *(none -- all allowed)* | Comma-separated IPs, CIDR ranges, or hostnames. If set, only these can access `/api/*`. |
+| `ALLOWED_MANAGEMENT_HOSTS` | *(none -- all allowed)* | Comma-separated IPs, CIDR ranges (IPv4 and IPv6), or hostnames. If set, only these can access `/api/*`. Hostnames are re-resolved periodically. |
+| `DNS_REFRESH_INTERVAL_MS` | `60000` | Interval for re-resolving hostnames in `ALLOWED_MANAGEMENT_HOSTS` (ms). |
 | `NODE_ENV` | `production` | Node environment. |
 | `ALLOWED_INTERNAL_TARGETS` | *(none)* | **Deprecated.** No longer used. Kept for backward compatibility. |
 
@@ -131,7 +132,7 @@ The proxy uses structured console logging with bracketed tags:
 
 ### 403 on management API
 **Cause**: `ALLOWED_MANAGEMENT_HOSTS` is set and the client IP is not in the list.
-**Fix**: Check the client's IP, add it to the allowlist, and redeploy. Note: hostnames are resolved at startup -- if the IP changes, redeploy.
+**Fix**: Check the client's IP and add it to the allowlist. Hostnames are re-resolved every 60s (configurable via `DNS_REFRESH_INTERVAL_MS`), so IP changes from redeployments are handled automatically.
 
 ### 502 Bad Gateway
 **Cause**: Upstream (OpenClaw) is unreachable, attempted a redirect, or returned a response larger than 10 MB.
